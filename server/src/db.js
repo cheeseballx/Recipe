@@ -3,10 +3,10 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 /** Aktuelle Schema-Version (steht in PRAGMA user_version). */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /*
- * Schema v3
+ * Schema v4
  *
  * - Keine automatischen Löschketten (kein ON DELETE CASCADE / SET NULL).
  *   Alle Fremdschlüssel sind RESTRICT: Eine Zeile lässt sich erst löschen,
@@ -14,8 +14,35 @@ export const SCHEMA_VERSION = 3;
  * - Das Titelbild muss zum selben Rezept gehören (zusammengesetzter Fremdschlüssel).
  * - Positionen sind je Rezept eindeutig und >= 1.
  * - Wertebereiche werden per CHECK von der Datenbank selbst geprüft.
+ * - Zutaten verweisen auf Waren (goods) statt einen eigenen Namen zu speichern.
  */
-const SCHEMA = `
+const GOODS = `
+CREATE TABLE goods (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT    NOT NULL UNIQUE CHECK (length(trim(name)) > 0),
+  description TEXT
+);
+`;
+
+const INGREDIENTS = `
+CREATE TABLE ingredients (
+  id                     INTEGER PRIMARY KEY AUTOINCREMENT,
+  recipe_id              INTEGER NOT NULL REFERENCES recipes (id) ON DELETE RESTRICT,
+  position               INTEGER NOT NULL CHECK (position >= 1),
+  ref_good               INTEGER NOT NULL REFERENCES goods (id) ON DELETE RESTRICT,
+  amount                 REAL    CHECK (amount >= 0),
+  unit                   TEXT,
+  note                   TEXT,
+  -- Was man eher im Haus hat und stattdessen nehmen kann
+  ref_common_replacement INTEGER REFERENCES goods (id) ON DELETE RESTRICT
+                                 CHECK (ref_common_replacement <> ref_good),
+  UNIQUE (recipe_id, position)
+);
+CREATE INDEX idx_ingredients_good ON ingredients (ref_good);
+CREATE INDEX idx_ingredients_replacement ON ingredients (ref_common_replacement);
+`;
+
+const SCHEMA = GOODS + `
 CREATE TABLE recipes (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
   title           TEXT    NOT NULL CHECK (length(trim(title)) > 0),
@@ -31,19 +58,7 @@ CREATE TABLE recipes (
   FOREIGN KEY (id, cover_image_id) REFERENCES images (recipe_id, id) ON DELETE RESTRICT
 );
 
-CREATE TABLE ingredients (
-  id        INTEGER PRIMARY KEY AUTOINCREMENT,
-  recipe_id INTEGER NOT NULL REFERENCES recipes (id) ON DELETE RESTRICT,
-  position  INTEGER NOT NULL CHECK (position >= 1),
-  name      TEXT    NOT NULL CHECK (length(trim(name)) > 0),
-  amount    REAL    CHECK (amount >= 0),
-  unit      TEXT,
-  note      TEXT,
-  -- Was man eher im Haus hat und stattdessen nehmen kann, z. B. "Joghurt oder Crème fraîche"
-  common_replacements TEXT CHECK (length(trim(common_replacements)) > 0),
-  UNIQUE (recipe_id, position)
-);
-
+` + INGREDIENTS + `
 CREATE TABLE steps (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
   recipe_id INTEGER NOT NULL REFERENCES recipes (id) ON DELETE RESTRICT,
@@ -104,9 +119,9 @@ export function migrate(db) {
     if (!hasRecipes) {
       db.exec(SCHEMA);
     } else if (version < 2) {
-      migrateV1toV2(db); // legt direkt das aktuelle SCHEMA an
-    } else if (version === 2) {
-      migrateV2toV3(db);
+      migrateV1(db); // baut alle Tabellen direkt im aktuellen SCHEMA neu
+    } else {
+      migrateV2V3toV4(db);
     }
     const problems = db.prepare('PRAGMA foreign_key_check').all();
     if (problems.length) throw new Error(`Fremdschlüssel verletzt nach Migration: ${JSON.stringify(problems)}`);
@@ -115,13 +130,14 @@ export function migrate(db) {
 }
 
 /**
- * v1 → v2
+ * v1 → aktuell
  * - Neue Spalte working_minutes. Das alte prep_minutes war als "Arbeitszeit" beschrieben,
  *   daher wandert der Wert nach working_minutes; prep_minutes (Vorbereitung) ist danach leer.
  * - CASCADE / SET NULL entfernt, CHECKs und eindeutige Positionen ergänzt.
  * - Tags ohne COLLATE NOCASE (Duplikate verhindert die API).
+ * - Zutaten-Namen werden zu Waren (siehe copyIngredients).
  */
-function migrateV1toV2(db) {
+function migrateV1(db) {
   for (const t of ['recipes', 'ingredients', 'steps', 'tags', 'images']) {
     db.exec(`ALTER TABLE ${t} RENAME TO old_${t};`);
   }
@@ -141,20 +157,42 @@ function migrateV1toV2(db) {
              (SELECT i.id FROM old_images i WHERE i.id = r.cover_image_id AND i.recipe_id = r.id),
              r.created_at, r.updated_at
       FROM old_recipes r;
-    INSERT INTO ingredients (id, recipe_id, position, name, amount, unit, note)
-      SELECT id, recipe_id, ROW_NUMBER() OVER (PARTITION BY recipe_id ORDER BY position, id), name, amount, unit, note
-      FROM old_ingredients;
     INSERT INTO steps (id, recipe_id, position, title, text)
       SELECT id, recipe_id, ROW_NUMBER() OVER (PARTITION BY recipe_id ORDER BY position, id), title, text
       FROM old_steps;
     INSERT OR IGNORE INTO tags (recipe_id, name) SELECT recipe_id, name FROM old_tags;
   `);
-  for (const t of ['tags', 'steps', 'ingredients', 'recipes', 'images']) db.exec(`DROP TABLE old_${t};`);
+  copyIngredients(db, false);
+  for (const t of ['tags', 'steps', 'recipes', 'images']) db.exec(`DROP TABLE old_${t};`);
 }
 
-/** v2 → v3: Ersatz-Zutaten bei den Zutaten. */
-function migrateV2toV3(db) {
-  db.exec('ALTER TABLE ingredients ADD COLUMN common_replacements TEXT CHECK (length(trim(common_replacements)) > 0);');
+/** v2/v3 → v4: Zutaten verweisen auf Waren statt eigene Namen zu speichern. */
+function migrateV2V3toV4(db) {
+  const hasReplacements = db.prepare('PRAGMA table_info(ingredients)').all().some((c) => c.name === 'common_replacements');
+  db.exec('ALTER TABLE ingredients RENAME TO old_ingredients;');
+  db.exec(GOODS + INGREDIENTS);
+  copyIngredients(db, hasReplacements);
+}
+
+/**
+ * Kopiert old_ingredients in die neue Tabelle und löscht sie danach.
+ * Jeder Zutaten-Name (und jeder Ersatz-Text) wird zu einer Ware; gleiche Namen
+ * werden zu einer Ware zusammengefasst. Positionen werden lückenlos neu nummeriert.
+ */
+function copyIngredients(db, hasReplacements) {
+  db.exec(`
+    INSERT OR IGNORE INTO goods (name) SELECT trim(name) FROM old_ingredients ORDER BY id;
+    ${hasReplacements ? `INSERT OR IGNORE INTO goods (name) SELECT trim(common_replacements) FROM old_ingredients
+      WHERE length(trim(common_replacements)) > 0 ORDER BY id;` : ''}
+    INSERT INTO ingredients (id, recipe_id, position, ref_good, amount, unit, note, ref_common_replacement)
+      SELECT o.id, o.recipe_id, ROW_NUMBER() OVER (PARTITION BY o.recipe_id ORDER BY o.position, o.id),
+             g.id, o.amount, o.unit, o.note,
+             ${hasReplacements ? 'CASE WHEN r.id = g.id THEN NULL ELSE r.id END' : 'NULL'}
+      FROM old_ingredients o
+      JOIN goods g ON g.name = trim(o.name)
+      ${hasReplacements ? 'LEFT JOIN goods r ON r.name = trim(o.common_replacements)' : ''};
+    DROP TABLE old_ingredients;
+  `);
 }
 
 /** Führt fn in einer Transaktion aus (Rollback bei Fehler). */
