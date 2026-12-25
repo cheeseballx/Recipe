@@ -114,25 +114,6 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
 
-    put:
-      tags: [Rezepte]
-      operationId: replaceRecipe
-      summary: Rezept komplett ersetzen
-      description: Nicht übergebene Felder werden geleert. Bilder bleiben erhalten.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/RecipeInput' }
-      responses:
-        '200':
-          description: Das aktualisierte Rezept
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Recipe' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
-
     patch:
       tags: [Rezepte]
       operationId: updateRecipe
@@ -275,19 +256,6 @@ paths:
     parameters:
       - $ref: '#/components/parameters/RecipeId'
       - $ref: '#/components/parameters/ImageId'
-
-    get:
-      tags: [Bilder]
-      operationId: getImage
-      summary: Bild-Metadaten lesen
-      responses:
-        '200':
-          description: Das Bild
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Image' }
-        '400': { $ref: '#/components/responses/BadRequest' }
-        '404': { $ref: '#/components/responses/NotFound' }
 
     patch:
       tags: [Bilder]
@@ -449,7 +417,7 @@ components:
     # ---------- Eingabe ----------
 
     RecipeInput:
-      description: Rezept zum Anlegen (POST) oder kompletten Ersetzen (PUT). Nur `title` ist Pflicht.
+      description: Rezept zum Anlegen (POST). Nur `title` ist Pflicht.
       allOf:
         - $ref: '#/components/schemas/RecipePatch'
       required: [title]

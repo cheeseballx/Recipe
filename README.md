@@ -75,12 +75,10 @@ mitgeändert werden, sonst schlagen die Tests fehl.
 | `GET` | `/api/recipes` | Liste. Query: `q` (Suche), `tag`, `sort` (`newest`, `oldest`, `updated`, `title`), `limit`, `offset` |
 | `POST` | `/api/recipes` | Rezept anlegen |
 | `GET` | `/api/recipes/:id` | Rezept mit Zutaten, Schritten, Bildern |
-| `PUT` | `/api/recipes/:id` | Komplett ersetzen (fehlende Felder werden geleert) |
 | `PATCH` | `/api/recipes/:id` | Nur übergebene Felder ändern |
 | `DELETE` | `/api/recipes/:id` | Rezept löschen – nur wenn nichts mehr daran hängt (sonst `409`) |
 | `GET` | `/api/recipes/:id/images` | Bilder eines Rezepts |
 | `POST` | `/api/recipes/:id/images` | Bild(er) hochladen (multipart, Feld `image`, optional `caption`) |
-| `GET` | `/api/recipes/:id/images/:imageId` | Bild-Metadaten |
 | `PATCH` | `/api/recipes/:id/images/:imageId` | `caption` / `position` (Reihenfolge) ändern |
 | `DELETE` | `/api/recipes/:id/images/:imageId` | Bild löschen – nicht, solange es Titelbild ist (sonst `409`) |
 | `GET` | `/uploads/:datei` | Die eigentliche Bilddatei (= `url` eines Bildes) |
@@ -114,7 +112,7 @@ mitgeändert werden, sonst schlagen die Tests fehl.
 ```
 
 - Nur `title` ist Pflicht. Zutaten und Schritte dürfen als einfacher Text angegeben werden.
-- `tags`, `ingredients` und `steps` werden bei `PUT`/`PATCH` immer als ganze Liste ersetzt.
+- `tags`, `ingredients` und `steps` werden bei `PATCH` immer als ganze Liste ersetzt.
 - Antworten enthalten zusätzlich `id`, `totalMinutes`, `images`, `coverImage`, `createdAt`, `updatedAt`.
 - `coverImage` ist das Bild aus `coverImageId` oder sonst das erste Bild.
 - Zeiten in Minuten: `prepMinutes` = Vorbereitung, `workingMinutes` = eigentliche Arbeitszeit,

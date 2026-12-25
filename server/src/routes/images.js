@@ -65,10 +65,6 @@ export function imagesRouter({ repo, images, maxImageBytes }) {
     res.status(201).location(`${req.baseUrl}/${first.id}`).json(result.length === 1 ? first : result);
   });
 
-  router.get('/:imageId', (req, res) => {
-    res.json(loadImage(recipeId(req), req));
-  });
-
   router.patch('/:imageId', (req, res) => {
     const rid = recipeId(req);
     const image = loadImage(rid, req);

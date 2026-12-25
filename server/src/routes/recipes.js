@@ -39,14 +39,6 @@ export function recipesRouter({ repo }) {
     res.json(load(parseId(req.params.id)));
   });
 
-  // Komplett ersetzen – nicht übergebene Felder werden geleert
-  router.put('/:id', (req, res) => {
-    const id = parseId(req.params.id);
-    load(id);
-    repo.update(id, parseRecipeInput(req.body));
-    res.json(repo.get(id));
-  });
-
   // Teilweise ändern – nur übergebene Felder werden geändert
   router.patch('/:id', (req, res) => {
     const id = parseId(req.params.id);
