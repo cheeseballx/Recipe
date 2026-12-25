@@ -16,8 +16,10 @@ Warum:
 
 - **Änderungslog:** Die API schreibt jeden erfolgreichen ändernden Aufruf (`POST`, `PATCH`,
   `DELETE`) in die Tabelle `changes`: `id`, `time` (UTC), `apicall` (z. B. `PATCH /api/recipes/3`)
-  und `who` (aus dem Header `X-User`, sonst leer). Zeilen darin lassen sich nicht ändern oder
-  löschen. Lesen: `GET /api/changes` (neueste zuerst, Filter `?who=Claude`, `limit`, `offset`)
+  `who` (aus dem Header `X-User`, sonst leer) und `ref_recipe` (an welchem Rezept gearbeitet
+  wurde, leer z. B. bei Waren; ohne Fremdschlüssel, damit der Eintrag ein gelöschtes Rezept
+  überdauert). Zeilen darin lassen sich nicht ändern oder
+  löschen. Lesen: `GET /api/changes` (neueste zuerst, Filter `?who=Claude`, `?recipe=3`, `limit`, `offset`; mit aktuellem Rezept-Titel)
   oder im Frontend unter „Log“. Das Log kann nur festhalten, was über die API passiert. Eine direkte Änderung in der Datenbank fehlt im Log – die Historie
   wäre dann unvollständig und nicht mehr verlässlich.
 
@@ -149,7 +151,7 @@ mitgeändert werden, sonst schlagen die Tests fehl.
 | `PATCH` | `/api/recipes/:id/images/:imageId` | `caption` / `position` (Reihenfolge) ändern |
 | `DELETE` | `/api/recipes/:id/images/:imageId` | Bild löschen – nicht, solange es Titelbild ist (sonst `409`) |
 | `GET` | `/uploads/:datei` | Die eigentliche Bilddatei (= `url` eines Bildes) |
-| `GET` | `/api/changes` | Änderungslog, neueste zuerst (`?who=`, `limit`, `offset`) |
+| `GET` | `/api/changes` | Änderungslog, neueste zuerst (`?who=`, `?recipe=`, `limit`, `offset`) |
 | `GET` | `/api/tags` | Alle Tags mit Anzahl |
 | `GET` | `/api/openapi.yaml` | OpenAPI-3.1-Beschreibung als YAML |
 | `GET` | `/api/openapi.json` | Dieselbe Beschreibung als JSON |
@@ -247,7 +249,7 @@ als Ware oder als Ersatz nutzt. Die Datenbank erzwingt diese Regeln selbst
 
 ### Datenbank-Updates
 
-Das Schema hat eine Versionsnummer (`PRAGMA user_version`, aktuell 6). Beim Start bringt die API
+Das Schema hat eine Versionsnummer (`PRAGMA user_version`, aktuell 7). Beim Start bringt die API
 eine ältere Datenbank automatisch auf den neuen Stand:
 
 - Aus Version 1 wandert das alte `prepMinutes` (war als Arbeitszeit gedacht) nach `workingMinutes`.
@@ -256,6 +258,8 @@ eine ältere Datenbank automatisch auf den neuen Stand:
 - Ab Version 5 dürfen Schritte negative Positionen haben (optionale Vorbereitungen); bestehende
   Schritte bleiben unverändert.
 - Ab Version 6 gibt es die Tabelle `changes` (Änderungslog), sie beginnt leer.
+- Ab Version 7 hat `changes` die Spalte `ref_recipe`; bestehende Einträge werden aus dem Pfad
+  befüllt (`POST /api/recipes`-Einträge von vorher bleiben leer).
 
 Diese Migrationen sind die einzige Stelle, an der die Datenbank ohne API verändert wird.
 Vor einem Update ein Backup machen: `docker compose cp recipe-api:/app/data ./backup`.
@@ -312,6 +316,6 @@ server/
   test/
     api.test.js       Verhalten der API
     openapi.test.js   API-Antworten gegen openapi.yaml prüfen
-    db.test.js        Regeln der Datenbank und Migrationen (v1, v3, v4 → v5)
+    db.test.js        Regeln der Datenbank und Migrationen (v1, v3, v4, v6 → v7)
   openapi.yaml      API-Beschreibung (OpenAPI 3.1)
 ```
