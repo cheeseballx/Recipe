@@ -23,6 +23,12 @@ servers:
 tags:
   - name: Rezepte
     description: Rezepte anlegen, lesen, ändern und löschen
+  - name: Zutaten
+    description: Einzelne Zutaten eines Rezepts anlegen, ändern und löschen
+  - name: Schritte
+    description: Einzelne Arbeitsschritte eines Rezepts anlegen, ändern und löschen
+  - name: Waren
+    description: Waren, auf die Zutaten und Ersatz-Zutaten verweisen
   - name: Bilder
     description: Bilder eines Rezepts hochladen und verwalten
   - name: Sonstiges
@@ -172,6 +178,214 @@ paths:
                   details:
                     - { field: ingredients, message: 3 Zutaten verweisen noch auf das Rezept }
                     - { field: images, message: 1 Bilder verweisen noch auf das Rezept }
+
+  /api/recipes/{id}/ingredients:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+
+    post:
+      tags: [Zutaten]
+      operationId: createIngredient
+      summary: Zutat hinzufügen
+      description: |
+        Fügt dem Rezept eine Zutat hinzu. Ohne `position` kommt sie ans Ende; mit `position`
+        wird sie dort eingefügt und die folgenden Zutaten rutschen eine Stelle nach hinten.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IngredientCreate' }
+            example: { goodId: 1, amount: 200, unit: g, note: Type 405, commonReplacementIds: [4, 9] }
+      responses:
+        '201':
+          description: Die angelegte Zutat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngredientDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/recipes/{id}/ingredients/{ingredientId}:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+      - $ref: '#/components/parameters/IngredientId'
+
+    patch:
+      tags: [Zutaten]
+      operationId: updateIngredient
+      summary: Zutat ändern
+      description: |
+        Nur übergebene Felder werden geändert, `null` leert ein Feld.
+        `commonReplacementIds` wird immer als ganze Liste ersetzt (`[]` entfernt alle Ersatz-Waren).
+        Eine neue `position` verschiebt die Zutat, die anderen rücken nach.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/IngredientPatch' }
+            example: { amount: 250, commonReplacementIds: [9] }
+      responses:
+        '200':
+          description: Die geänderte Zutat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngredientDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+    delete:
+      tags: [Zutaten]
+      operationId: deleteIngredient
+      summary: Zutat löschen
+      description: Die Waren bleiben erhalten. Die übrigen Zutaten werden lückenlos neu nummeriert.
+      responses:
+        '204': { description: Gelöscht }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/recipes/{id}/steps:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+
+    post:
+      tags: [Schritte]
+      operationId: createStep
+      summary: Schritt hinzufügen
+      description: |
+        Ohne `position` kommt der Schritt ans Ende; mit `position` wird er dort eingefügt
+        und die folgenden Schritte rutschen eine Stelle nach hinten.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StepCreate' }
+            example: { title: Teig, text: Mehl, Milch und Eier glatt rühren. }
+      responses:
+        '201':
+          description: Der angelegte Schritt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StepDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/recipes/{id}/steps/{stepId}:
+    parameters:
+      - $ref: '#/components/parameters/RecipeId'
+      - $ref: '#/components/parameters/StepId'
+
+    patch:
+      tags: [Schritte]
+      operationId: updateStep
+      summary: Schritt ändern
+      description: Nur übergebene Felder werden geändert. Eine neue `position` verschiebt den Schritt, die anderen rücken nach.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StepPatch' }
+            example: { text: Teig 10 Minuten ruhen lassen. }
+      responses:
+        '200':
+          description: Der geänderte Schritt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StepDetail' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+    delete:
+      tags: [Schritte]
+      operationId: deleteStep
+      summary: Schritt löschen
+      description: Die übrigen Schritte werden lückenlos neu nummeriert.
+      responses:
+        '204': { description: Gelöscht }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/goods:
+    post:
+      tags: [Waren]
+      operationId: createGood
+      summary: Ware anlegen
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GoodCreate' }
+            example: { name: Crème fraîche, description: Saure Sahne mit mind. 30 % Fett }
+      responses:
+        '201':
+          description: Die angelegte Ware
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Good' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409':
+          description: Es gibt schon eine Ware mit diesem Namen
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error:
+                  code: conflict
+                  message: Ware existiert bereits
+                  details:
+                    - { field: name, message: '„Crème fraîche“ gibt es schon (id 12)' }
+
+  /api/goods/{goodId}:
+    parameters:
+      - $ref: '#/components/parameters/GoodId'
+
+    patch:
+      tags: [Waren]
+      operationId: updateGood
+      summary: Ware ändern
+      description: Nur übergebene Felder werden geändert. Alle Zutaten, die auf die Ware verweisen, zeigen danach den neuen Namen.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GoodPatch' }
+            example: { description: Saure Sahne, 30–40 % Fett }
+      responses:
+        '200':
+          description: Die geänderte Ware
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Good' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Es gibt schon eine andere Ware mit diesem Namen
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+    delete:
+      tags: [Waren]
+      operationId: deleteGood
+      summary: Ware löschen
+      description: |
+        Löscht die Ware – aber **nur, wenn keine Zutat mehr darauf verweist**, weder als Ware
+        noch als Ersatz. Sonst kommt `409` und `details` nennt, wie viele Verweise noch da sind.
+      responses:
+        '204': { description: Gelöscht }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Zutaten verweisen noch auf die Ware
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error:
+                  code: conflict
+                  message: Ware kann nicht gelöscht werden, solange Zutaten darauf verweisen
+                  details:
+                    - { field: ingredients, message: 3 Zutaten verwenden die Ware }
+                    - { field: commonReplacements, message: 1 Zutat nennt die Ware als Ersatz }
 
   /api/recipes/{id}/images:
     parameters:
@@ -390,6 +604,25 @@ components:
       in: path
       required: true
       description: ID des Bildes
+      schema: { type: integer, minimum: 1 }
+
+    IngredientId:
+      name: ingredientId
+      in: path
+      required: true
+      description: ID der Zutat
+      schema: { type: integer, minimum: 1 }
+    StepId:
+      name: stepId
+      in: path
+      required: true
+      description: ID des Schritts
+      schema: { type: integer, minimum: 1 }
+    GoodId:
+      name: goodId
+      in: path
+      required: true
+      description: ID der Ware
       schema: { type: integer, minimum: 1 }
 
   responses:
@@ -645,6 +878,118 @@ components:
       properties:
         name: { type: string }
         count: { type: integer }
+
+    # ---------- Waren, Zutaten, Schritte (einzeln) ----------
+
+    GoodCreate:
+      description: Ware zum Anlegen. Der Name muss eindeutig sein.
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200, examples: [Mehl] }
+        description: { type: [string, 'null'], maxLength: 2000 }
+
+    GoodPatch:
+      description: Teil-Änderung einer Ware.
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: [string, 'null'], maxLength: 2000 }
+
+    Good:
+      type: object
+      required: [id, name, description]
+      properties:
+        id: { type: integer, minimum: 1 }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+
+    GoodRef:
+      description: Kurzform einer Ware innerhalb einer Zutat
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, minimum: 1 }
+        name: { type: string, examples: [Mehl] }
+
+    IngredientCreate:
+      description: Neue Zutat. Nur `goodId` ist Pflicht.
+      type: object
+      additionalProperties: false
+      required: [goodId]
+      properties:
+        goodId: { type: integer, minimum: 1, description: ID der Ware }
+        amount: { type: [number, 'null'], minimum: 0, description: 'Menge, Kommazahlen erlaubt', examples: [200, 0.5] }
+        unit: { type: [string, 'null'], maxLength: 50, examples: [g] }
+        note: { type: [string, 'null'], maxLength: 500, examples: [Type 405] }
+        commonReplacementIds:
+          description: |
+            Bis zu 4 Waren, die man eher im Haus hat und stattdessen nehmen kann – die erste
+            ist die beste Wahl. Keine doppelt, und nicht die Ware selbst.
+          type: array
+          maxItems: 4
+          uniqueItems: true
+          items: { type: integer, minimum: 1 }
+          default: []
+        position: { type: integer, minimum: 1, description: 'Einfügen an dieser Stelle (Standard: ans Ende)' }
+
+    IngredientPatch:
+      description: Teil-Änderung einer Zutat.
+      type: object
+      additionalProperties: false
+      properties:
+        goodId: { type: integer, minimum: 1 }
+        amount: { type: [number, 'null'], minimum: 0 }
+        unit: { type: [string, 'null'], maxLength: 50 }
+        note: { type: [string, 'null'], maxLength: 500 }
+        commonReplacementIds: { type: array, maxItems: 4, uniqueItems: true, items: { type: integer, minimum: 1 } }
+        position: { type: integer, minimum: 1, description: Neue Stelle in der Liste }
+
+    IngredientDetail:
+      type: object
+      required: [id, position, good, amount, unit, note, commonReplacements]
+      properties:
+        id: { type: integer, minimum: 1 }
+        position: { type: integer, minimum: 1 }
+        good: { $ref: '#/components/schemas/GoodRef' }
+        amount: { type: [number, 'null'] }
+        unit: { type: [string, 'null'] }
+        note: { type: [string, 'null'] }
+        commonReplacements:
+          description: Ersatz-Waren in Reihenfolge (beste Wahl zuerst)
+          type: array
+          maxItems: 4
+          items: { $ref: '#/components/schemas/GoodRef' }
+
+    StepCreate:
+      description: Neuer Schritt. Nur `text` ist Pflicht.
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        title: { type: [string, 'null'], maxLength: 200, examples: [Teig] }
+        text: { type: string, minLength: 1, maxLength: 10000 }
+        position: { type: integer, minimum: 1, description: 'Einfügen an dieser Stelle (Standard: ans Ende)' }
+
+    StepPatch:
+      description: Teil-Änderung eines Schritts.
+      type: object
+      additionalProperties: false
+      properties:
+        title: { type: [string, 'null'], maxLength: 200 }
+        text: { type: string, minLength: 1, maxLength: 10000 }
+        position: { type: integer, minimum: 1, description: Neue Stelle in der Liste }
+
+    StepDetail:
+      type: object
+      required: [id, position, title, text]
+      properties:
+        id: { type: integer, minimum: 1 }
+        position: { type: integer, minimum: 1 }
+        title: { type: [string, 'null'] }
+        text: { type: string }
 
     Error:
       type: object
