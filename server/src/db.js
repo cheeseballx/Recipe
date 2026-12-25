@@ -3,10 +3,10 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 /** Aktuelle Schema-Version (steht in PRAGMA user_version). */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /*
- * Schema v2
+ * Schema v3
  *
  * - Keine automatischen Löschketten (kein ON DELETE CASCADE / SET NULL).
  *   Alle Fremdschlüssel sind RESTRICT: Eine Zeile lässt sich erst löschen,
@@ -39,6 +39,8 @@ CREATE TABLE ingredients (
   amount    REAL    CHECK (amount >= 0),
   unit      TEXT,
   note      TEXT,
+  -- Was man eher im Haus hat und stattdessen nehmen kann, z. B. "Joghurt oder Crème fraîche"
+  common_replacements TEXT CHECK (length(trim(common_replacements)) > 0),
   UNIQUE (recipe_id, position)
 );
 
@@ -101,8 +103,10 @@ export function migrate(db) {
   transaction(db, () => {
     if (!hasRecipes) {
       db.exec(SCHEMA);
-    } else {
-      migrateV1toV2(db);
+    } else if (version < 2) {
+      migrateV1toV2(db); // legt direkt das aktuelle SCHEMA an
+    } else if (version === 2) {
+      migrateV2toV3(db);
     }
     const problems = db.prepare('PRAGMA foreign_key_check').all();
     if (problems.length) throw new Error(`Fremdschlüssel verletzt nach Migration: ${JSON.stringify(problems)}`);
@@ -146,6 +150,11 @@ function migrateV1toV2(db) {
     INSERT OR IGNORE INTO tags (recipe_id, name) SELECT recipe_id, name FROM old_tags;
   `);
   for (const t of ['tags', 'steps', 'ingredients', 'recipes', 'images']) db.exec(`DROP TABLE old_${t};`);
+}
+
+/** v2 → v3: Ersatz-Zutaten bei den Zutaten. */
+function migrateV2toV3(db) {
+  db.exec('ALTER TABLE ingredients ADD COLUMN common_replacements TEXT CHECK (length(trim(common_replacements)) > 0);');
 }
 
 /** Führt fn in einer Transaktion aus (Rollback bei Fehler). */
