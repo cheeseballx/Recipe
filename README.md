@@ -5,6 +5,28 @@ Rezepte mit Texten und Bildern: REST-API und Web-Oberfläche.
 - **API:** Node.js + Express + SQLite – keine externe Datenbank nötig, die Daten liegen in einer Datei.
 - **Frontend:** React ohne Build-Schritt und ohne npm-Abhängigkeiten (`frontend/`).
 
+## ⚠️ Daten nur über die API ändern
+
+**In der Datenbank (`recipes.db`) und im Bilder-Ordner (`uploads/`) wird nie direkt etwas
+geändert** – kein `sqlite3`, kein DB-Browser, kein Skript, das selbst SQL schreibt, kein
+Kopieren oder Löschen von Bilddateien von Hand. Alle Änderungen laufen über die API
+(bzw. das Frontend, das die API benutzt).
+
+Warum:
+
+- **Änderungslog:** Auf der API wird ein Änderungslog aufgebaut. Es kann nur festhalten, was
+  über die API passiert. Eine direkte Änderung in der Datenbank fehlt im Log – die Historie
+  wäre dann unvollständig und nicht mehr verlässlich.
+- **Regeln:** Manche Regeln setzt nur die API durch, z. B. lückenlose Positionen, keine
+  doppelten Tags, `updatedAt` und das Aufräumen von Bilddateien. Die Datenbank prüft vieles
+  selbst, aber nicht alles.
+
+Erlaubt ist nur **Lesen** (z. B. zur Fehlersuche) und das **Sichern der ganzen Datei** als
+Backup. Ein Backup wird auch nur als Ganzes zurückgespielt, bei gestopptem Server.
+Fehlt etwas in der API, wird die API erweitert – nicht die Datenbank von Hand angepasst.
+Schema-Änderungen macht nur der Code (Migrationen in `server/src/db.js`, siehe
+[Datenbank-Updates](#datenbank-updates)).
+
 ## Starten
 
 Voraussetzung: Node.js ≥ 22.13 (nutzt das eingebaute `node:sqlite`).
@@ -17,7 +39,8 @@ npm test         # API-Tests
 ```
 
 Die App läuft dann auf `http://localhost:3002`, die API unter `http://localhost:3002/api`.
-Datenbank und Bilder landen in `server/data/` (`recipes.db`, `uploads/`).
+Datenbank und Bilder landen in `server/data/` (`recipes.db`, `uploads/`) – nur über die API
+ändern, siehe [oben](#️-daten-nur-über-die-api-ändern).
 
 | Umgebungsvariable | Standard | Bedeutung |
 |---|---|---|
@@ -62,6 +85,7 @@ docker compose up -d --build
 
 Die App läuft dann auf Port `3002`: `http://<server>:3002` (API: `http://<server>:3002/api/health`).
 Datenbank und Bilder liegen im Docker-Volume `recipe_recipe-data` und bleiben bei Neustarts und Updates erhalten.
+Auch hier gilt: im Volume nichts von Hand ändern, nur über die API.
 
 | Aufgabe | Befehl |
 |---|---|
@@ -222,8 +246,9 @@ eine ältere Datenbank automatisch auf den neuen Stand:
   gleiche Namen werden zu einer Ware zusammengefasst.
 - Ab Version 5 dürfen Schritte negative Positionen haben (optionale Vorbereitungen); bestehende
   Schritte bleiben unverändert.
- Vor einem Update ein Backup
-machen: `docker compose cp recipe-api:/app/data ./backup`.
+
+Diese Migrationen sind die einzige Stelle, an der die Datenbank ohne API verändert wird.
+Vor einem Update ein Backup machen: `docker compose cp recipe-api:/app/data ./backup`.
 
 ### Beispiele
 
