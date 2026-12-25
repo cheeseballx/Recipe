@@ -33,6 +33,10 @@ tags:
     description: Waren, auf die Zutaten und Ersatz-Zutaten verweisen
   - name: Bilder
     description: Bilder eines Rezepts hochladen und verwalten
+  - name: Änderungslog
+    description: |
+      Jeder erfolgreiche ändernde Aufruf (POST, PATCH, DELETE) wird protokolliert.
+      Wer ändert, schickt seinen Namen im Header `X-User` mit (optional).
   - name: Sonstiges
 
 paths:
@@ -582,6 +586,31 @@ paths:
                 contentMediaType: image/*
         '404': { $ref: '#/components/responses/NotFound' }
 
+  /api/changes:
+    get:
+      tags: [Änderungslog]
+      operationId: listChanges
+      summary: Änderungslog lesen
+      description: Neueste Einträge zuerst. Nur lesbar – Einträge entstehen nur durch die API selbst.
+      parameters:
+        - name: who
+          in: query
+          description: Nur Einträge dieser Person (Groß-/Kleinschreibung egal)
+          schema: { type: string, examples: [Claude] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Einträge
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+
   /api/tags:
     get:
       tags: [Sonstiges]
@@ -927,6 +956,26 @@ components:
         items:
           type: array
           items: { $ref: '#/components/schemas/Good' }
+        total: { type: integer, description: Anzahl aller Treffer (ohne limit/offset) }
+        limit: { type: integer }
+        offset: { type: integer }
+
+    Change:
+      type: object
+      required: [id, time, apicall, who]
+      properties:
+        id: { type: integer, minimum: 1 }
+        time: { type: string, format: date-time, description: Zeitpunkt (UTC) }
+        apicall: { type: string, examples: ['PATCH /api/recipes/3'] }
+        who: { type: [string, 'null'], description: 'Aus dem Header X-User, `null` = unbekannt' }
+
+    ChangeList:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Change' }
         total: { type: integer, description: Anzahl aller Treffer (ohne limit/offset) }
         limit: { type: integer }
         offset: { type: integer }

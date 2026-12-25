@@ -6,6 +6,7 @@ import { recipesRouter } from './routes/recipes.js';
 import { imagesRouter } from './routes/images.js';
 import { ingredientsRouter } from './routes/ingredients.js';
 import { stepsRouter } from './routes/steps.js';
+import { changesRouter } from './routes/changes.js';
 import { goodsRouter } from './routes/goods.js';
 import { loadOpenApi } from './openapi.js';
 
@@ -64,6 +65,7 @@ export function createApp({ db, images, maxImageBytes = 10 * 1024 * 1024, corsOr
   app.use('/api/recipes/:id/ingredients', ingredientsRouter({ repo }));
   app.use('/api/recipes/:id/steps', stepsRouter({ repo }));
   app.use('/api/goods', goodsRouter({ repo }));
+  app.use('/api/changes', changesRouter({ repo }));
   app.use('/api/recipes', recipesRouter({ repo }));
 
   // Hochgeladene Bilder ausliefern

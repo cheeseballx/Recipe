@@ -224,6 +224,9 @@ test('Antworten der API entsprechen openapi.yaml', async () => {
   assert.equal((await call('delete', `${R}/${id}/images/${two.body[0].id}`, IMGID)).status, 409);
 
   await call('get', '/api/tags', '/api/tags');
+  await call('get', '/api/changes?limit=5', '/api/changes');
+  await call('get', '/api/changes?who=claude', '/api/changes');
+  await call('get', '/api/changes?limit=0', '/api/changes');
   await call('get', '/api/health', '/api/health');
 
   // Rezept mit Verweisen lässt sich nicht löschen

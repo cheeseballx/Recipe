@@ -68,6 +68,7 @@ export const api = {
   deleteImage: (rid, id) => request('DELETE', `${R}/${rid}/images/${id}`),
 
   // Waren
+  listChanges: (params) => request('GET', `/api/changes${qs(params)}`),
   listGoods: (params) => request('GET', `/api/goods${qs(params)}`),
   createGood: (data) => request('POST', '/api/goods', data),
   updateGood: (id, data) => request('PATCH', `/api/goods/${id}`, data),

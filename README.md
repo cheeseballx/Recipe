@@ -17,7 +17,8 @@ Warum:
 - **Änderungslog:** Die API schreibt jeden erfolgreichen ändernden Aufruf (`POST`, `PATCH`,
   `DELETE`) in die Tabelle `changes`: `id`, `time` (UTC), `apicall` (z. B. `PATCH /api/recipes/3`)
   und `who` (aus dem Header `X-User`, sonst leer). Zeilen darin lassen sich nicht ändern oder
-  löschen. Das Log kann nur festhalten, was über die API passiert. Eine direkte Änderung in der Datenbank fehlt im Log – die Historie
+  löschen. Lesen: `GET /api/changes` (neueste zuerst, Filter `?who=Claude`, `limit`, `offset`)
+  oder im Frontend unter „Log“. Das Log kann nur festhalten, was über die API passiert. Eine direkte Änderung in der Datenbank fehlt im Log – die Historie
   wäre dann unvollständig und nicht mehr verlässlich.
 
   ```bash
@@ -148,6 +149,7 @@ mitgeändert werden, sonst schlagen die Tests fehl.
 | `PATCH` | `/api/recipes/:id/images/:imageId` | `caption` / `position` (Reihenfolge) ändern |
 | `DELETE` | `/api/recipes/:id/images/:imageId` | Bild löschen – nicht, solange es Titelbild ist (sonst `409`) |
 | `GET` | `/uploads/:datei` | Die eigentliche Bilddatei (= `url` eines Bildes) |
+| `GET` | `/api/changes` | Änderungslog, neueste zuerst (`?who=`, `limit`, `offset`) |
 | `GET` | `/api/tags` | Alle Tags mit Anzahl |
 | `GET` | `/api/openapi.yaml` | OpenAPI-3.1-Beschreibung als YAML |
 | `GET` | `/api/openapi.json` | Dieselbe Beschreibung als JSON |

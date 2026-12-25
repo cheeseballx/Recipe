@@ -423,6 +423,12 @@ test('Änderungslog: erfolgreiche ändernde Aufrufe landen in changes', async ()
     [`DELETE /api/goods/${good.id}`, null],
   ]);
   assert.match(rows[0].time, /^\d{4}-\d\d-\d\dT/);
+  const log = await api('GET', '/api/changes?limit=3');
+  assert.equal(log.status, 200);
+  assert.deepEqual(log.body.items.map((c) => c.apicall), rows.map((r) => r.apicall).reverse(), 'neueste zuerst');
+  const andy = await api('GET', '/api/changes?who=andy');
+  assert.deepEqual(andy.body.items.map((c) => c.apicall), ['POST /api/goods']);
+  assert.equal(andy.body.total, 1);
   assert.throws(() => db.exec('DELETE FROM changes'), /nur anfügbar/);
   assert.throws(() => db.exec("UPDATE changes SET who = 'x'"), /nur anfügbar/);
 });
