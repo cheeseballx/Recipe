@@ -1,15 +1,17 @@
-# Rezepte-API – Node.js + Express + SQLite
+# Rezepte – API (Node.js + Express + SQLite) und Frontend (React ohne Build)
+# Build-Kontext ist das Repo-Root (siehe docker-compose.yml und .dockerignore)
 FROM node:22-alpine
 
 WORKDIR /app
 ENV NODE_ENV=production
 
 # Abhängigkeiten zuerst (wird gecacht, solange package*.json gleich bleibt)
-COPY package.json package-lock.json ./
+COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
-COPY src ./src
-COPY openapi.yaml ./
+COPY server/src ./src
+COPY server/openapi.yaml ./
+COPY frontend ./frontend
 
 # Datenbank und Bilder liegen in /app/data -> als Volume einhängen
 RUN mkdir -p /app/data/uploads && chown -R node:node /app/data
@@ -18,7 +20,8 @@ VOLUME /app/data
 ENV PORT=3002 \
     HOST=0.0.0.0 \
     DB_FILE=/app/data/recipes.db \
-    UPLOAD_DIR=/app/data/uploads
+    UPLOAD_DIR=/app/data/uploads \
+    FRONTEND_DIR=/app/frontend
 
 USER node
 EXPOSE 3002

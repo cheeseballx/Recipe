@@ -1,6 +1,8 @@
 services:
   recipe-api:
-    build: ./server
+    build:
+      context: .
+      dockerfile: server/Dockerfile
     image: recipe-api:latest
     container_name: recipe-api
     restart: unless-stopped

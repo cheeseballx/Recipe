@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import express from 'express';
 import { ApiError } from './errors.js';
 import { RecipeRepository } from './repository.js';
@@ -11,9 +12,9 @@ import { loadOpenApi } from './openapi.js';
 /**
  * Baut die Express-App. Wird von index.js und den Tests verwendet.
  * @param {{ db: import('node:sqlite').DatabaseSync, images: import('./images.js').ImageStore,
- *           maxImageBytes?: number, corsOrigins?: string[] }} options
+ *           maxImageBytes?: number, corsOrigins?: string[], frontendDir?: string }} options
  */
-export function createApp({ db, images, maxImageBytes = 10 * 1024 * 1024, corsOrigins = [] }) {
+export function createApp({ db, images, maxImageBytes = 10 * 1024 * 1024, corsOrigins = [], frontendDir }) {
   const app = express();
   const repo = new RecipeRepository(db);
   const openapi = loadOpenApi();
@@ -54,6 +55,11 @@ export function createApp({ db, images, maxImageBytes = 10 * 1024 * 1024, corsOr
     fallthrough: false,
     setHeaders: (res) => res.set('X-Content-Type-Options', 'nosniff'),
   }));
+
+  // Frontend (statische Dateien, ohne Build-Schritt). no-cache: Browser fragt nach, ob es Neues gibt (ETag)
+  if (frontendDir && fs.existsSync(`${frontendDir}/index.html`)) {
+    app.use(express.static(frontendDir, { setHeaders: (res) => res.set('Cache-Control', 'no-cache') }));
+  }
 
   app.use('/api', (req, res, next) => next(new ApiError(404, 'not_found', `Route ${req.method} ${req.originalUrl} existiert nicht`)));
 

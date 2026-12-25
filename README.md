@@ -1,7 +1,9 @@
-# Recipe – Rezepte-API
+# Recipe – Rezepte-App
 
-REST-API für Rezepte mit Texten und Bildern.
-**Node.js + Express + SQLite** – keine externe Datenbank nötig, die Daten liegen in einer Datei.
+Rezepte mit Texten und Bildern: REST-API und Web-Oberfläche.
+
+- **API:** Node.js + Express + SQLite – keine externe Datenbank nötig, die Daten liegen in einer Datei.
+- **Frontend:** React ohne Build-Schritt und ohne npm-Abhängigkeiten (`frontend/`).
 
 ## Starten
 
@@ -14,7 +16,7 @@ npm start        # oder: npm run dev (Neustart bei Codeänderungen)
 npm test         # API-Tests
 ```
 
-Die API läuft dann auf `http://localhost:3002/api`.
+Die App läuft dann auf `http://localhost:3002`, die API unter `http://localhost:3002/api`.
 Datenbank und Bilder landen in `server/data/` (`recipes.db`, `uploads/`).
 
 | Umgebungsvariable | Standard | Bedeutung |
@@ -24,6 +26,29 @@ Datenbank und Bilder landen in `server/data/` (`recipes.db`, `uploads/`).
 | `UPLOAD_DIR` | `server/data/uploads` | Ordner für Bilder |
 | `MAX_IMAGE_MB` | `10` | Max. Größe pro Bild |
 | `CORS_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Erlaubte Frontend-Origins (`*` = alle) |
+| `FRONTEND_DIR` | `frontend/` | Ordner mit dem Frontend, wird unter `/` ausgeliefert |
+
+## Frontend
+
+Liegt in `frontend/` und wird vom Server direkt mit ausgeliefert – kein Vite, kein Bundler,
+kein `npm install`. Dateien ändern, Seite neu laden, fertig.
+
+- `index.html` lädt React und ReactDOM 18.3.1 aus `frontend/vendor/` (unveränderte UMD-Dateien,
+  siehe `vendor/README.md`) und dann `js/main.js` als ES-Modul.
+- Statt JSX wird `h(...)` (= `React.createElement`) verwendet, z. B. `h('p', { className: 'x' }, 'Text')`.
+- Seiten über den URL-Hash: `#/` Übersicht, `#/rezept/3` ansehen, `#/rezept/3/bearbeiten`,
+  `#/neu`, `#/waren`.
+
+| Datei | Inhalt |
+|---|---|
+| `js/main.js` | Router und Kopfzeile |
+| `js/list.js` | Übersicht mit Suche, Tag-Filter, Sortierung |
+| `js/view.js` | Rezept ansehen |
+| `js/edit.js` | Rezept anlegen/bearbeiten: Grunddaten, Zutaten, Schritte, Bilder, Löschen |
+| `js/goods.js` | Waren-Auswahl (Suche beim Tippen, neu anlegen) und Waren-Seite |
+| `js/api.js` | Aufrufe der API |
+| `js/ui.js` | Kleine Helfer und Bausteine |
+| `styles.css` | Aussehen (hell/dunkel, Handy) |
 
 ## Mit Docker starten (Server)
 
@@ -35,7 +60,7 @@ cd Recipe
 docker compose up -d --build
 ```
 
-Die API läuft dann auf Port `3002`: `http://<server>:3002/api/health`.
+Die App läuft dann auf Port `3002`: `http://<server>:3002` (API: `http://<server>:3002/api/health`).
 Datenbank und Bilder liegen im Docker-Volume `recipe_recipe-data` und bleiben bei Neustarts und Updates erhalten.
 
 | Aufgabe | Befehl |
@@ -216,7 +241,8 @@ gesendete Dateityp wird nicht geglaubt. Dateien bekommen zufällige Namen.
 ## Aufbau
 
 ```
-docker-compose.yml  Start mit Docker
+docker-compose.yml  Start mit Docker (Build-Kontext: Repo-Root, siehe .dockerignore)
+frontend/           Web-Oberfläche (React ohne Build, siehe oben)
 server/
   Dockerfile
   src/

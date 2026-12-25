@@ -7,10 +7,12 @@ const db = openDatabase(config.dbFile);
 const images = new ImageStore(config.uploadDir);
 await images.init();
 
-const app = createApp({ db, images, maxImageBytes: config.maxImageBytes, corsOrigins: config.corsOrigins });
+const app = createApp({
+  db, images, maxImageBytes: config.maxImageBytes, corsOrigins: config.corsOrigins, frontendDir: config.frontendDir,
+});
 
 const server = app.listen(config.port, config.host, () => {
-  console.log(`Rezepte-API läuft auf http://localhost:${config.port}/api`);
+  console.log(`Rezepte läuft auf http://localhost:${config.port} (API unter /api)`);
   console.log(`Datenbank: ${config.dbFile}`);
 });
 
