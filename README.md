@@ -144,8 +144,12 @@ mitgeändert werden, sonst schlagen die Tests fehl.
   `coverImage`, `createdAt`, `updatedAt`. Diese Felder dürfen mitgeschickt werden und werden
   ignoriert – ein gelesenes Rezept kann also direkt per `PATCH` zurückgeschickt werden.
 - `coverImage` ist das Bild aus `coverImageId` oder sonst das erste Bild.
-- Zeiten in Minuten: `prepMinutes` = Vorbereitung, `workingMinutes` = eigentliche Arbeitszeit,
-  `waitMinutes` = Warte-, Ruhe- oder Backzeit. `totalMinutes` ist die Summe.
+- Zeiten in Minuten:
+  - `workingMinutes` = Arbeitszeit (aktiv kochen, schneiden …), inklusive Vorbereitung
+  - `waitMinutes` = Warte-, Ruhe- oder Backzeit
+  - `prepMinutes` = Vorbereitungszeit: der Teil der Arbeitszeit, der sich vorab erledigen lässt
+  - `totalMinutes` = Gesamtzeit = Arbeitszeit + Wartezeit
+  - Schnelle Zeit (nur im Frontend) = Gesamtzeit − Vorbereitungszeit, also wenn alles vorbereitet ist
 
 ### Waren, Zutaten und Schritte
 

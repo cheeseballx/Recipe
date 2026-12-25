@@ -66,8 +66,15 @@ CREATE TABLE recipes (
   -- Freier Text, z. B. "Noch nicht gemacht", "Oft gekocht", "Selten"
   status          TEXT    CHECK (length(trim(status)) > 0),
   servings        INTEGER CHECK (servings >= 1),
+  -- Zeiten in Minuten:
+  --   Gesamtzeit    = working_minutes + wait_minutes (wird berechnet, nicht gespeichert)
+  --   schnelle Zeit = Gesamtzeit - prep_minutes      (nur im Frontend berechnet)
+  -- Vorbereitungszeit: der Teil der Arbeitszeit, der sich durch Vorbereitung vorab erledigen
+  -- und damit abziehen lässt (z. B. Gemüse am Vortag schneiden, Teig vorher ansetzen)
   prep_minutes    INTEGER CHECK (prep_minutes >= 0),
+  -- Arbeitszeit: aktive Zeit am Herd/Tisch (kneten, schneiden, rühren …), inkl. Vorbereitung
   working_minutes INTEGER CHECK (working_minutes >= 0),
+  -- Wartezeit: Ruhen, Gehen lassen, Backen, Kühlen …
   wait_minutes    INTEGER CHECK (wait_minutes >= 0),
   cover_image_id  INTEGER,
   created_at      TEXT    NOT NULL,

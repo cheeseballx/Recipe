@@ -711,11 +711,13 @@ components:
           minimum: 1
           maximum: 1000
         prepMinutes:
-          description: Vorbereitungszeit in Minuten (z. B. Zutaten abwiegen, Ofen vorheizen)
+          description: |
+            Vorbereitungszeit in Minuten: der Teil der Arbeitszeit, der sich vorab erledigen und damit
+            abziehen lässt (z. B. Gemüse am Vortag schneiden). Schnelle Zeit = totalMinutes − prepMinutes.
           type: [integer, 'null']
           minimum: 0
         workingMinutes:
-          description: Eigentliche Arbeitszeit in Minuten (aktiv kochen, kneten, schneiden …)
+          description: Arbeitszeit in Minuten (aktiv kochen, kneten, schneiden …), inklusive Vorbereitung
           type: [integer, 'null']
           minimum: 0
         waitMinutes:
@@ -802,7 +804,9 @@ components:
         workingMinutes: { type: [integer, 'null'] }
         waitMinutes: { type: [integer, 'null'] }
         totalMinutes:
-          description: prepMinutes + workingMinutes + waitMinutes (`null`, wenn alle drei fehlen)
+          description: |
+            Gesamtzeit = workingMinutes + waitMinutes (`null`, wenn beide fehlen).
+            Die Vorbereitung ist Teil der Arbeitszeit und zählt nicht extra.
           type: [integer, 'null']
         tags:
           type: array
@@ -827,7 +831,9 @@ components:
         workingMinutes: { type: [integer, 'null'] }
         waitMinutes: { type: [integer, 'null'] }
         totalMinutes:
-          description: prepMinutes + workingMinutes + waitMinutes (`null`, wenn alle drei fehlen)
+          description: |
+            Gesamtzeit = workingMinutes + waitMinutes (`null`, wenn beide fehlen).
+            Die Vorbereitung ist Teil der Arbeitszeit und zählt nicht extra.
           type: [integer, 'null']
         tags:
           type: array

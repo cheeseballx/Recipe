@@ -422,7 +422,8 @@ export class RecipeRepository {
 
   #base(row, images) {
     const cover = images.find((i) => i.id === row.cover_image_id) ?? images[0] ?? null;
-    const parts = [row.prep_minutes, row.working_minutes, row.wait_minutes];
+    // Gesamtzeit = Arbeitszeit + Wartezeit; die Vorbereitung ist Teil der Arbeitszeit
+    const parts = [row.working_minutes, row.wait_minutes];
     const total = parts.every((m) => m == null) ? null : parts.reduce((sum, m) => sum + (m ?? 0), 0);
     return {
       id: row.id,

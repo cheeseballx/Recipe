@@ -3,7 +3,7 @@ import { api } from './api.js';
 import { GoodPicker } from './goods.js';
 import {
   h, Fragment, useState, useLoad, useAction, ErrorBox, Loading, Field, MoveButtons,
-  go, link, amount, parseAmount, parseInteger,
+  go, link, amount, parseAmount, parseInteger, minutes, quickMinutes,
 } from './ui.js';
 
 const STATUS_SUGGESTIONS = ['Noch nicht gemacht', 'Ausprobiert', 'Oft gekocht', 'Selten', 'Lieblingsrezept'];
@@ -66,7 +66,13 @@ function BaseForm({ recipe, onSaved }) {
     if (recipe) { setSaved(true); onSaved(); } else go(`/rezept/${result.id}/bearbeiten`);
   };
 
-  const num = (key, label) => h(Field, { label },
+  // Live-Rechnung wie in der API: Gesamt = Arbeitszeit + Wartezeit, schnell = Gesamt − Vorbereitung
+  const n = (key) => { const v = parseInteger(f[key]); return Number.isInteger(v) && v >= 0 ? v : null; };
+  const total = n('workingMinutes') == null && n('waitMinutes') == null ? null : (n('workingMinutes') ?? 0) + (n('waitMinutes') ?? 0);
+  const quick = quickMinutes(total, n('prepMinutes'));
+  const prepTooBig = n('prepMinutes') != null && n('workingMinutes') != null && n('prepMinutes') > n('workingMinutes');
+
+  const num = (key, label, hint) => h(Field, { label, hint },
     h('input', { type: 'number', min: key === 'servings' ? 1 : 0, inputMode: 'numeric', value: f[key], onChange: set(key) }));
 
   return h('form', { className: 'panel', onSubmit: submit },
@@ -80,9 +86,13 @@ function BaseForm({ recipe, onSaved }) {
       h(Field, { label: 'Tags', hint: 'Mit Komma trennen' }, h('input', { type: 'text', value: f.tags, onChange: set('tags'), placeholder: 'Frühstück, Süß' }))),
     h('div', { className: 'grid4' },
       num('servings', 'Portionen'),
-      num('prepMinutes', 'Vorbereitung (Min.)'),
-      num('workingMinutes', 'Arbeitszeit (Min.)'),
-      num('waitMinutes', 'Wartezeit (Min.)')),
+      num('workingMinutes', 'Arbeitszeit (Min.)', 'Aktiv kochen, schneiden, rühren … inkl. Vorbereitung'),
+      num('prepMinutes', 'davon Vorbereitung (Min.)', 'Teil der Arbeitszeit, der sich vorab erledigen lässt – wird bei der schnellen Zeit abgezogen'),
+      num('waitMinutes', 'Wartezeit (Min.)', 'Ruhen, Gehen lassen, Backen …')),
+    h('p', { className: 'muted small times-sum' },
+      'Gesamtzeit (Arbeitszeit + Wartezeit): ', h('strong', null, minutes(total) ?? '–'),
+      ' · Schnelle Zeit (Gesamt − Vorbereitung): ', h('strong', null, minutes(quick) ?? '–')),
+    prepTooBig && h('p', { className: 'error' }, 'Die Vorbereitung ist ein Teil der Arbeitszeit und sollte nicht länger sein als diese.'),
     h(ErrorBox, { error, onClose: () => setError(null) }),
     h('div', { className: 'actions' },
       h('button', { type: 'submit', disabled: busy }, recipe ? 'Speichern' : 'Anlegen'),

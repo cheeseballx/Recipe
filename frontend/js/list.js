@@ -1,6 +1,6 @@
 // Startseite: Rezepte als Kacheln mit Suche, Tag-Filter und Sortierung.
 import { api } from './api.js';
-import { h, useState, useEffect, useLoad, ErrorBox, Loading, link, minutes } from './ui.js';
+import { h, useState, useEffect, useLoad, ErrorBox, Loading, link, minutes, quickMinutes } from './ui.js';
 
 const PAGE = 24;
 const SORTS = [
@@ -62,6 +62,7 @@ export function RecipeList() {
 
 function Card({ recipe: r }) {
   const time = minutes(r.totalMinutes);
+  const quick = minutes(quickMinutes(r.totalMinutes, r.prepMinutes));
   return h('a', { className: 'card', href: link(`/rezept/${r.id}`) },
     r.coverImage
       ? h('img', { src: r.coverImage.url, alt: r.coverImage.caption ?? '', loading: 'lazy' })
@@ -71,6 +72,7 @@ function Card({ recipe: r }) {
       r.subtitle && h('p', { className: 'muted' }, r.subtitle),
       h('div', { className: 'chips' },
         r.status && h('span', { className: 'chip status' }, r.status),
-        time && h('span', { className: 'chip' }, `⏱ ${time}`),
+        time && h('span', { className: 'chip', title: 'Gesamtzeit' }, `⏱ ${time}`),
+        quick && h('span', { className: 'chip', title: 'Schnelle Zeit, wenn vorbereitet' }, `⚡ ${quick}`),
         r.tags.slice(0, 3).map((t) => h('span', { key: t, className: 'chip' }, t)))));
 }

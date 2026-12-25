@@ -69,7 +69,7 @@ test('Rezept anlegen, lesen, auflisten', async () => {
   const created = await api('POST', '/api/recipes', { ...pizza, ingredients: ['wird ignoriert'] });
   assert.equal(created.status, 201);
   assert.equal(created.headers.get('location'), `/api/recipes/${created.body.id}`);
-  assert.equal(created.body.totalMinutes, 150);
+  assert.equal(created.body.totalMinutes, 140, 'Arbeitszeit + Wartezeit, ohne Vorbereitung');
   assert.equal(created.body.workingMinutes, 20);
   assert.equal(created.body.status, 'Oft gekocht');
   assert.deepEqual(created.body.tags, ['Italienisch', 'Teig']);

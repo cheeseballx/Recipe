@@ -1,6 +1,6 @@
 // Ein Rezept ansehen.
 import { api } from './api.js';
-import { h, useState, useLoad, ErrorBox, Loading, link, minutes, amount } from './ui.js';
+import { h, useState, useLoad, ErrorBox, Loading, link, minutes, amount, quickMinutes } from './ui.js';
 
 export function RecipeView({ id }) {
   const { data: r, loading, error } = useLoad(() => api.getRecipe(id), [id]);
@@ -10,8 +10,10 @@ export function RecipeView({ id }) {
   if (error) return h(ErrorBox, { error });
 
   const main = r.images.find((i) => i.id === shown) ?? (r.coverImage && r.images.find((i) => i.id === r.coverImage.id)) ?? r.images[0];
-  const times = [['Vorbereitung', r.prepMinutes], ['Arbeitszeit', r.workingMinutes], ['Wartezeit', r.waitMinutes], ['Gesamt', r.totalMinutes]]
-    .filter(([, m]) => m != null);
+  const times = [
+    ['Arbeitszeit', r.workingMinutes], ['davon Vorbereitung', r.prepMinutes], ['Wartezeit', r.waitMinutes],
+    ['Gesamt', r.totalMinutes], ['Schnell (vorbereitet)', quickMinutes(r.totalMinutes, r.prepMinutes)],
+  ].filter(([, m]) => m != null);
 
   return h('article', { className: 'recipe' },
     h('div', { className: 'recipe-head' },

@@ -19,6 +19,15 @@ export function minutes(m) {
   return rest ? `${hours} Std. ${rest} Min.` : `${hours} Std.`;
 }
 
+/**
+ * Schnelle Zeit: Gesamtzeit minus Vorbereitung (wenn alles vorab vorbereitet ist).
+ * null, wenn es keine Gesamtzeit oder keine Vorbereitungszeit gibt.
+ */
+export function quickMinutes(total, prep) {
+  if (total == null || !prep) return null;
+  return Math.max(0, total - prep);
+}
+
 /** Menge lesbar: 0.5 → "0,5" */
 export const amount = (n) => (n == null ? '' : String(n).replace('.', ','));
 
