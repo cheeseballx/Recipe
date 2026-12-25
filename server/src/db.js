@@ -63,6 +63,8 @@ CREATE TABLE recipes (
   title           TEXT    NOT NULL CHECK (length(trim(title)) > 0),
   subtitle        TEXT,
   description     TEXT,
+  -- Freier Text, z. B. "Noch nicht gemacht", "Oft gekocht", "Selten"
+  status          TEXT    CHECK (length(trim(status)) > 0),
   servings        INTEGER CHECK (servings >= 1),
   prep_minutes    INTEGER CHECK (prep_minutes >= 0),
   working_minutes INTEGER CHECK (working_minutes >= 0),
@@ -181,8 +183,9 @@ function migrateV1(db) {
   for (const t of ['tags', 'steps', 'recipes', 'images']) db.exec(`DROP TABLE old_${t};`);
 }
 
-/** v2/v3 → v4: Zutaten verweisen auf Waren statt eigene Namen zu speichern. */
+/** v2/v3 → v4: Status am Rezept; Zutaten verweisen auf Waren statt eigene Namen zu speichern. */
 function migrateV2V3toV4(db) {
+  db.exec('ALTER TABLE recipes ADD COLUMN status TEXT CHECK (length(trim(status)) > 0);');
   const hasReplacements = db.prepare('PRAGMA table_info(ingredients)').all().some((c) => c.name === 'common_replacements');
   db.exec('ALTER TABLE ingredients RENAME TO old_ingredients;');
   db.exec(GOODS + INGREDIENTS);
