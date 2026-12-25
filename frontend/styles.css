@@ -128,11 +128,17 @@ button.link { background: none; color: inherit; padding: 0 4px; min-height: 0; f
 .steps li { padding: 4px 0 10px 4px; }
 .steps li::marker { font: 700 18px var(--serif); color: var(--accent); }
 .steps strong { display: block; }
+.prep-box { background: var(--sunken); border-radius: var(--radius); padding: 14px 16px 6px; margin-bottom: 20px; }
+.steps.prep { list-style: none; padding-left: 0; }
+.steps.prep li { display: grid; grid-template-columns: 2.4em 1fr; column-gap: 6px; }
+.steps.prep li::before { content: attr(data-n); font: 700 16px var(--serif); color: var(--accent); grid-row: span 2; }
+.num.prep { font-size: 16px; }
 
 /* Editor */
 .editor { display: grid; gap: 18px; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 12px; }
 .panel h2 { margin: 0; }
+.panel h2:not(:first-child) { margin-top: 12px; }
 .panel > button, .panel > .button, .panel > .actions { justify-self: start; }
 .rows { list-style: none; padding: 0; margin: 0; display: grid; gap: 0; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }

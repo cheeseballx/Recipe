@@ -11,6 +11,7 @@ import { openDatabase, SCHEMA_VERSION } from '../src/db.js';
 const fixture = (name) => fs.readFileSync(path.join(import.meta.dirname, 'fixtures', name), 'utf8');
 const V1_SCHEMA = fixture('schema-v1.sql');
 const V3_SCHEMA = fixture('schema-v3.sql');
+const V4_SCHEMA = fixture('schema-v4.sql');
 const NOW = '2026-01-01T00:00:00.000Z';
 
 function fails(db, sql, pattern) {
@@ -78,6 +79,9 @@ test('CHECK- und UNIQUE-Regeln', () => {
   fails(db, 'INSERT INTO ingredients (recipe_id, position, ref_good) VALUES (1, 0, 2)', /CHECK/);
   fails(db, 'INSERT INTO ingredients (recipe_id, position, ref_good, amount) VALUES (1, 2, 2, -1)', /CHECK/);
   fails(db, "INSERT INTO steps (recipe_id, position, text) VALUES (1, 1, '')", /CHECK/);
+  fails(db, "INSERT INTO steps (recipe_id, position, text) VALUES (1, 0, 'Null')", /CHECK/);
+  db.exec("INSERT INTO steps (recipe_id, position, text) VALUES (1, -1, 'Vorbereitung'), (1, 1, 'Schritt')");
+  fails(db, "INSERT INTO steps (recipe_id, position, text) VALUES (1, -1, 'Doppelt')", /UNIQUE/);
   fails(db, 'INSERT INTO ingredients (recipe_id, position, ref_good) VALUES (99, 1, 1)', /FOREIGN KEY/);
   fails(db, 'INSERT INTO ingredients (recipe_id, position, ref_good) VALUES (1, 2, 99)', /FOREIGN KEY/);
   fails(db, "INSERT INTO goods (name) VALUES ('Mehl')", /UNIQUE/);
@@ -194,6 +198,35 @@ test('Migration v3 → aktuell: Namen und Ersatz-Texte werden zu Waren', () => {
       { r: 2, good: 'Milch', rep: 'Sahne' },
     ]);
     assert.ok(db.prepare('PRAGMA table_info(recipes)').all().some((c) => c.name === 'status'));
+    db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Migration v4 → aktuell: Schritte bleiben, negative Positionen erlaubt', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recipe-mig-'));
+  const file = path.join(dir, 'recipes.db');
+  try {
+    const old = new DatabaseSync(file);
+    old.exec(V4_SCHEMA);
+    old.exec(`
+      PRAGMA user_version = 4;
+      INSERT INTO recipes (id, title, created_at, updated_at) VALUES (1, 'A', '${NOW}', '${NOW}');
+      INSERT INTO steps (id, recipe_id, position, title, text) VALUES (7, 1, 1, 'Teig', 'Rühren'), (8, 1, 2, NULL, 'Backen');
+    `);
+    assert.throws(() => old.exec("INSERT INTO steps (recipe_id, position, text) VALUES (1, -1, 'x')"), /CHECK/, 'v4 erlaubt noch keine negativen');
+    old.close();
+
+    const db = openDatabase(file);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+    assert.deepEqual(db.prepare('SELECT id, position, title, text FROM steps ORDER BY position').all().map((x) => ({ ...x })), [
+      { id: 7, position: 1, title: 'Teig', text: 'Rühren' },
+      { id: 8, position: 2, title: null, text: 'Backen' },
+    ]);
+    db.exec("INSERT INTO steps (recipe_id, position, text) VALUES (1, -1, 'Vorbereitung')");
+    fails(db, "INSERT INTO steps (recipe_id, position, text) VALUES (1, 0, 'x')", /CHECK/);
+    fails(db, 'DELETE FROM recipes WHERE id = 1', /FOREIGN KEY/);
     db.close();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

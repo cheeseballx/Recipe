@@ -119,11 +119,15 @@ test('openapi.yaml: Beispiele passen zu den Request-Schemas', () => {
     for (const method of ['post', 'patch']) {
       const content = item[method]?.requestBody?.content?.['application/json'];
       if (content?.example !== undefined) assert.equal(assertRequestValid(route, method, content.example), null, `${method} ${route}`);
+      for (const [name, ex] of Object.entries(content?.examples ?? {})) {
+        assert.equal(assertRequestValid(route, method, resolve(ex).value), null, `${method} ${route} Beispiel ${name}`);
+      }
     }
   }
   assert.notEqual(assertRequestValid('/api/recipes/{id}/ingredients', 'post', { amount: 1 }), null, 'goodId Pflicht');
   assert.notEqual(assertRequestValid('/api/recipes/{id}/ingredients', 'post', { goodId: 1, commonReplacementIds: [2, 3, 4, 5, 6] }), null);
   assert.notEqual(assertRequestValid('/api/recipes/{id}/steps', 'post', { title: 'x' }), null, 'text Pflicht');
+  assert.notEqual(assertRequestValid('/api/recipes/{id}/steps', 'post', { text: 'x', position: 0 }), null, 'Position 0 verboten');
   assert.notEqual(assertRequestValid('/api/goods', 'post', { description: 'x' }), null, 'name Pflicht');
 });
 
@@ -177,6 +181,11 @@ test('Antworten der API entsprechen openapi.yaml', async () => {
   const STID = '/api/recipes/{id}/steps/{stepId}';
   const step = (await call('post', `${R}/${id}/steps`, ST, { title: 'Teig', text: 'Rühren.' })).body;
   await call('post', `${R}/${id}/steps`, ST, { text: 'Vorher: Ofen an.', position: 1 });
+  const prep = (await call('post', `${R}/${id}/steps`, ST, { text: 'Am Vortag: Zwiebeln würfeln.', preparation: true })).body;
+  assert.equal(prep.position, -1);
+  await call('post', `${R}/${id}/steps`, ST, { text: 'x', position: 0 });
+  await call('patch', `${R}/${id}/steps/${prep.id}`, STID, { position: 2 });
+  await call('patch', `${R}/${id}/steps/${prep.id}`, STID, { preparation: true });
   await call('post', `${R}/${id}/steps`, ST, {});
   await call('patch', `${R}/${id}/steps/${step.id}`, STID, { title: null, position: 1 });
   await call('patch', `${R}/${id}/steps/999`, STID, { text: 'x' });

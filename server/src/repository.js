@@ -24,7 +24,10 @@ function imageDto(row) {
   };
 }
 
-const stepDto = (row) => ({ id: row.id, position: row.position, title: row.title, text: row.text });
+const stepDto = (row) => ({ id: row.id, position: row.position, preparation: row.position < 0, title: row.title, text: row.text });
+
+/** Erst die Vorbereitungen (-1, -2, …), dann die Arbeitsschritte (1, 2, …) */
+const STEP_ORDER = 'position > 0, abs(position)';
 const goodDto = (row) => ({ id: row.id, name: row.name, description: row.description });
 
 /** Spalten der bis zu 4 Ersatz-Waren einer Zutat, in Reihenfolge */
@@ -75,7 +78,7 @@ export class RecipeRepository {
         .all(id)
         .map((row) => this.#ingredientDto(row)),
       steps: this.db
-        .prepare('SELECT * FROM steps WHERE recipe_id = ? ORDER BY position')
+        .prepare(`SELECT * FROM steps WHERE recipe_id = ? ORDER BY ${STEP_ORDER}`)
         .all(id)
         .map(stepDto),
       images,
@@ -279,24 +282,37 @@ export class RecipeRepository {
     return row ? stepDto(row) : null;
   }
 
+  /**
+   * Neuer Schritt. position > 0: Arbeitsschritt an dieser Stelle, < 0: Vorbereitung an dieser Stelle.
+   * Ohne position: ans Ende der Arbeitsschritte bzw. (preparation = true) der Vorbereitungen.
+   */
   createStep(recipeId, input) {
     return transaction(this.db, () => {
+      const sign = input.position != null ? Math.sign(input.position) : input.preparation ? -1 : 1;
+      const end = sign * (this.#stepCount(recipeId, sign) + 1);
       const { lastInsertRowid } = this.db
         .prepare('INSERT INTO steps (recipe_id, position, title, text) VALUES (?, ?, ?, ?)')
-        .run(recipeId, this.#nextPosition('steps', recipeId), input.title ?? null, input.text);
+        .run(recipeId, end, input.title ?? null, input.text);
       const id = Number(lastInsertRowid);
-      this.#place('steps', recipeId, id, input.position);
+      if (input.position != null) this.#placeStep(recipeId, id, input.position);
       this.#touch(recipeId);
       return id;
     });
   }
 
+  /** Ändert Texte; position (mit Vorzeichen) oder preparation verschiebt – auch zwischen den Gruppen. */
   updateStep(recipeId, stepId, input) {
     transaction(this.db, () => {
       for (const key of ['title', 'text']) {
         if (Object.hasOwn(input, key)) this.db.prepare(`UPDATE steps SET ${key} = ? WHERE id = ?`).run(input[key] ?? null, stepId);
       }
-      if (input.position != null) this.#place('steps', recipeId, stepId, input.position);
+      let target = input.position;
+      if (target == null && input.preparation != null) {
+        const current = this.db.prepare('SELECT position FROM steps WHERE id = ?').get(stepId).position;
+        const sign = input.preparation ? -1 : 1;
+        if (Math.sign(current) !== sign) target = sign * (this.#stepCount(recipeId, sign) + 1);
+      }
+      if (target != null) this.#placeStep(recipeId, stepId, target);
       this.#touch(recipeId);
     });
   }
@@ -402,12 +418,39 @@ export class RecipeRepository {
     if (row) throw conflict('Ware existiert bereits', [{ field: 'name', message: `„${name}“ gibt es schon (id ${row.id})` }]);
   }
 
+  #stepCount(recipeId, sign) {
+    return this.db.prepare(`SELECT COUNT(*) AS n FROM steps WHERE recipe_id = ? AND ${sign < 0 ? 'position < 0' : 'position > 0'}`)
+      .get(recipeId).n;
+  }
+
+  /**
+   * Nummeriert Arbeitsschritte (1, 2, …) und Vorbereitungen (-1, -2, …) lückenlos neu.
+   * Mit id/target wird der Schritt vorher an die Zielstelle gebracht (Vorzeichen = Gruppe).
+   */
+  #placeStep(recipeId, id = null, target = null) {
+    const rows = this.db.prepare(`SELECT id, position FROM steps WHERE recipe_id = ? ORDER BY ${STEP_ORDER}`).all(recipeId);
+    const others = rows.filter((r) => r.id !== id);
+    const work = others.filter((r) => r.position > 0).map((r) => r.id);
+    const prep = others.filter((r) => r.position < 0).map((r) => r.id);
+    if (id != null && target != null) {
+      const group = target > 0 ? work : prep;
+      group.splice(Math.min(Math.abs(target), group.length + 1) - 1, 0, id);
+    }
+    // Positionen sind je Rezept eindeutig: erst aus dem Weg schieben, dann final setzen
+    const park = this.db.prepare('UPDATE steps SET position = 1000000 + id WHERE id = ?');
+    const upd = this.db.prepare('UPDATE steps SET position = ? WHERE id = ?');
+    for (const r of rows) park.run(r.id);
+    work.forEach((sid, i) => upd.run(i + 1, sid));
+    prep.forEach((sid, i) => upd.run(-(i + 1), sid));
+  }
+
   #deleteChild(table, recipeId, id) {
     return transaction(this.db, () => {
       const row = this.db.prepare(`SELECT 1 FROM ${table} WHERE id = ? AND recipe_id = ?`).get(id, recipeId);
       if (!row) return false;
       this.db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id);
-      this.#place(table, recipeId);
+      if (table === 'steps') this.#placeStep(recipeId);
+      else this.#place(table, recipeId);
       this.#touch(recipeId);
       return true;
     });

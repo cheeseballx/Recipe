@@ -199,7 +199,7 @@ test('Schritte: anlegen, einfügen, ändern, löschen', async () => {
   const url = `/api/recipes/${r.id}/steps`;
   const s1 = await api('POST', url, { title: 'Teig', text: 'Kneten.' });
   assert.equal(s1.status, 201);
-  assert.deepEqual(s1.body, { id: s1.body.id, position: 1, title: 'Teig', text: 'Kneten.' });
+  assert.deepEqual(s1.body, { id: s1.body.id, position: 1, preparation: false, title: 'Teig', text: 'Kneten.' });
   const s2 = (await api('POST', url, { text: 'Backen.' })).body;
   const s0 = (await api('POST', url, { text: 'Ofen vorheizen.', position: 1 })).body;
   assert.deepEqual((await api('GET', `/api/recipes/${r.id}`)).body.steps.map((s) => s.text), ['Ofen vorheizen.', 'Kneten.', 'Backen.']);
@@ -214,6 +214,46 @@ test('Schritte: anlegen, einfügen, ändern, löschen', async () => {
   assert.equal((await api('DELETE', `${url}/${s0.id}`)).status, 204);
   assert.deepEqual((await api('GET', `/api/recipes/${r.id}`)).body.steps.map((s) => [s.text, s.position]),
     [['Bei 220 °C backen.', 1], ['Kneten.', 2]]);
+});
+
+test('Schritte: optionale Vorbereitungen mit negativen Positionen', async () => {
+  const { body: r } = await api('POST', '/api/recipes', { title: 'Gulasch' });
+  const url = `/api/recipes/${r.id}/steps`;
+  const steps = async () => (await api('GET', `/api/recipes/${r.id}`)).body.steps.map((s) => [s.position, s.text]);
+
+  await api('POST', url, { text: 'Anbraten.' });
+  await api('POST', url, { text: 'Schmoren.' });
+  const p1 = await api('POST', url, { text: 'Zwiebeln würfeln.', preparation: true });
+  assert.equal(p1.status, 201);
+  assert.equal(p1.body.position, -1);
+  assert.equal(p1.body.preparation, true);
+  await api('POST', url, { text: 'Fleisch würfeln.', preparation: true });
+  await api('POST', url, { text: 'Am Vortag marinieren.', position: -1 });
+  assert.deepEqual(await steps(), [
+    [-1, 'Am Vortag marinieren.'], [-2, 'Zwiebeln würfeln.'], [-3, 'Fleisch würfeln.'],
+    [1, 'Anbraten.'], [2, 'Schmoren.'],
+  ], 'erst Vorbereitungen, dann Arbeitsschritte');
+
+  // Zwischen den Gruppen verschieben
+  const moved = await api('PATCH', `${url}/${p1.body.id}`, { position: 1 });
+  assert.equal(moved.body.position, 1);
+  assert.equal(moved.body.preparation, false);
+  const anbraten = (await api('GET', `/api/recipes/${r.id}`)).body.steps.find((s) => s.text === 'Anbraten.');
+  assert.equal((await api('PATCH', `${url}/${anbraten.id}`, { preparation: true })).body.position, -3, 'ans Ende der Vorbereitungen');
+  assert.deepEqual(await steps(), [
+    [-1, 'Am Vortag marinieren.'], [-2, 'Fleisch würfeln.'], [-3, 'Anbraten.'],
+    [1, 'Zwiebeln würfeln.'], [2, 'Schmoren.'],
+  ]);
+
+  // Löschen nummeriert beide Gruppen lückenlos
+  const first = (await api('GET', `/api/recipes/${r.id}`)).body.steps[0];
+  await api('DELETE', `${url}/${first.id}`);
+  assert.deepEqual((await steps()).map(([p]) => p), [-1, -2, 1, 2]);
+
+  // Fehler
+  assert.equal((await api('POST', url, { text: 'x', position: 0 })).status, 400);
+  assert.equal((await api('POST', url, { text: 'x', position: -2, preparation: false })).status, 400);
+  assert.equal((await api('POST', url, { text: 'x', preparation: 'ja' })).status, 400);
 });
 
 test('Waren: anlegen, suchen, ändern, löschen nur ohne Verweise', async () => {

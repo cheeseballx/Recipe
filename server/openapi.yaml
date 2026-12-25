@@ -26,7 +26,9 @@ tags:
   - name: Zutaten
     description: Einzelne Zutaten eines Rezepts anlegen, ändern und löschen
   - name: Schritte
-    description: Einzelne Arbeitsschritte eines Rezepts anlegen, ändern und löschen
+    description: |
+      Arbeitsschritte (positive Positionen 1, 2, 3 …) und optionale Vorbereitungen
+      (negative Positionen -1, -2, -3 …) eines Rezepts anlegen, ändern und löschen
   - name: Waren
     description: Waren, auf die Zutaten und Ersatz-Zutaten verweisen
   - name: Bilder
@@ -245,16 +247,29 @@ paths:
     post:
       tags: [Schritte]
       operationId: createStep
-      summary: Schritt hinzufügen
+      summary: Schritt oder Vorbereitung hinzufügen
       description: |
-        Ohne `position` kommt der Schritt ans Ende; mit `position` wird er dort eingefügt
-        und die folgenden Schritte rutschen eine Stelle nach hinten.
+        Positive Positionen sind Arbeitsschritte (1, 2, 3 …), negative sind **optionale Vorbereitungen**,
+        die man vorab erledigen kann (-1 = erste, -2 = zweite …). 0 gibt es nicht.
+
+        Ohne `position` kommt der Eintrag ans Ende der Arbeitsschritte bzw. mit `preparation: true`
+        ans Ende der Vorbereitungen. Mit `position` wird er dort eingefügt (Vorzeichen = Gruppe),
+        die folgenden rutschen eine Stelle weiter.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/StepCreate' }
-            example: { title: Teig, text: 'Mehl, Milch und Eier glatt rühren.' }
+            examples:
+              schritt:
+                summary: Arbeitsschritt ans Ende
+                value: { title: Teig, text: 'Mehl, Milch und Eier glatt rühren.' }
+              vorbereitung:
+                summary: Optionale Vorbereitung ans Ende
+                value: { text: Zwiebeln am Vortag würfeln., preparation: true }
+              eingefuegt:
+                summary: Als erste Vorbereitung einfügen
+                value: { text: Teig über Nacht ansetzen., position: -1 }
       responses:
         '201':
           description: Der angelegte Schritt
@@ -273,7 +288,10 @@ paths:
       tags: [Schritte]
       operationId: updateStep
       summary: Schritt ändern
-      description: Nur übergebene Felder werden geändert. Eine neue `position` verschiebt den Schritt, die anderen rücken nach.
+      description: |
+        Nur übergebene Felder werden geändert. Eine neue `position` verschiebt den Schritt, die anderen
+        rücken nach – mit anderem Vorzeichen auch zwischen Arbeitsschritten und Vorbereitungen.
+        `preparation` ohne `position` verschiebt ans Ende der anderen Gruppe.
       requestBody:
         required: true
         content:
@@ -842,6 +860,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/IngredientDetail' }
         steps:
+          description: Erst die Vorbereitungen (-1, -2, …), dann die Arbeitsschritte (1, 2, …)
           type: array
           items: { $ref: '#/components/schemas/StepDetail' }
         images:
@@ -977,7 +996,16 @@ components:
       properties:
         title: { type: [string, 'null'], maxLength: 200, examples: [Teig] }
         text: { type: string, minLength: 1, maxLength: 10000 }
-        position: { type: integer, minimum: 1, description: 'Einfügen an dieser Stelle (Standard: ans Ende)' }
+        position:
+          description: 'Einfügen an dieser Stelle: > 0 Arbeitsschritt, < 0 Vorbereitung (Standard: ans Ende)'
+          type: integer
+          minimum: -10000
+          maximum: 10000
+          not: { const: 0 }
+        preparation:
+          description: Ohne `position`; `true` = ans Ende der Vorbereitungen. Muss zum Vorzeichen von `position` passen.
+          type: boolean
+          default: false
 
     StepPatch:
       description: Teil-Änderung eines Schritts.
@@ -986,14 +1014,24 @@ components:
       properties:
         title: { type: [string, 'null'], maxLength: 200 }
         text: { type: string, minLength: 1, maxLength: 10000 }
-        position: { type: integer, minimum: 1, description: Neue Stelle in der Liste }
+        position:
+          description: 'Neue Stelle: > 0 Arbeitsschritt, < 0 Vorbereitung'
+          type: integer
+          minimum: -10000
+          maximum: 10000
+          not: { const: 0 }
+        preparation: { type: boolean, description: Ohne `position` – ans Ende der Vorbereitungen (`true`) bzw. Arbeitsschritte (`false`) }
 
     StepDetail:
       type: object
-      required: [id, position, title, text]
+      required: [id, position, preparation, title, text]
       properties:
         id: { type: integer, minimum: 1 }
-        position: { type: integer, minimum: 1 }
+        position:
+          description: '> 0 Arbeitsschritt (1, 2, …), < 0 optionale Vorbereitung (-1, -2, …)'
+          type: integer
+          not: { const: 0 }
+        preparation: { type: boolean, description: '`true` = optionale Vorbereitung (position < 0)' }
         title: { type: [string, 'null'] }
         text: { type: string }
 

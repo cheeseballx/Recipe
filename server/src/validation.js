@@ -127,14 +127,31 @@ export function parseIngredientInput(body, { partial = false } = {}) {
   });
 }
 
-/** Schritt für POST (text Pflicht) oder PATCH. */
+/**
+ * Schritt für POST (text Pflicht) oder PATCH.
+ * position > 0 = Arbeitsschritt, < 0 = optionale Vorbereitung, 0 gibt es nicht.
+ * preparation (true/false) wählt die Gruppe, wenn keine position angegeben ist.
+ */
 export function parseStepInput(body, { partial = false } = {}) {
-  return parseObject(body, ['title', 'text', 'position'], (errors) => {
+  return parseObject(body, ['title', 'text', 'position', 'preparation'], (errors) => {
     const has = (k) => Object.hasOwn(body, k);
     const out = {};
     if (has('title')) out.title = text(errors, 'title', body.title, { max: 200 });
     if (!partial || has('text')) out.text = text(errors, 'text', body.text, { required: true, max: 10_000 });
-    if (has('position')) out.position = integer(errors, 'position', body.position, { min: 1, max: 10_000 }) ?? undefined;
+    if (has('position') && body.position != null) {
+      out.position = integer(errors, 'position', body.position, { min: -10_000, max: 10_000 }) ?? undefined;
+      if (out.position === 0) {
+        errors.push({ field: 'position', message: 'darf nicht 0 sein (> 0 Arbeitsschritt, < 0 Vorbereitung)' });
+        out.position = undefined;
+      }
+    }
+    if (has('preparation') && body.preparation != null) {
+      if (typeof body.preparation !== 'boolean') errors.push({ field: 'preparation', message: 'muss true oder false sein' });
+      else out.preparation = body.preparation;
+    }
+    if (out.position != null && out.preparation != null && (out.position < 0) !== out.preparation) {
+      errors.push({ field: 'preparation', message: 'passt nicht zum Vorzeichen von position' });
+    }
     return out;
   });
 }

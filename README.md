@@ -105,7 +105,7 @@ mitgeändert werden, sonst schlagen die Tests fehl.
 | `POST` | `/api/recipes/:id/ingredients` | Zutat hinzufügen (`goodId` Pflicht, optional `position`) |
 | `PATCH` | `/api/recipes/:id/ingredients/:ingredientId` | Zutat ändern oder verschieben |
 | `DELETE` | `/api/recipes/:id/ingredients/:ingredientId` | Zutat löschen |
-| `POST` | `/api/recipes/:id/steps` | Schritt hinzufügen (`text` Pflicht, optional `position`) |
+| `POST` | `/api/recipes/:id/steps` | Schritt oder Vorbereitung hinzufügen (`text` Pflicht, optional `position`, `preparation`) |
 | `PATCH` | `/api/recipes/:id/steps/:stepId` | Schritt ändern oder verschieben |
 | `DELETE` | `/api/recipes/:id/steps/:stepId` | Schritt löschen |
 | `GET` | `/api/goods` | Waren alphabetisch. Query: `q` (Teil des Namens), `limit`, `offset` |
@@ -179,6 +179,19 @@ Im Rezept kommen Zutaten so zurück:
 
 Nach dem Löschen einer Zutat oder eines Schritts werden die übrigen lückenlos neu nummeriert.
 
+**Optionale Vorbereitungen:** Schritte mit **negativer Position** (-1, -2, …) sind Vorbereitungen,
+die man vorab erledigen kann (z. B. am Vortag). Positive Positionen (1, 2, …) sind die
+Arbeitsschritte, 0 gibt es nicht. Beide Gruppen werden getrennt lückenlos nummeriert; im Rezept
+kommen erst die Vorbereitungen, dann die Arbeitsschritte (jeweils mit `preparation: true/false`).
+
+```bash
+# Ans Ende der Vorbereitungen
+curl -X POST localhost:3002/api/recipes/1/steps -H 'content-type: application/json' \
+  -d '{"text":"Zwiebeln am Vortag würfeln.","preparation":true}'
+# Schritt 7 zur ersten Vorbereitung machen
+curl -X PATCH localhost:3002/api/recipes/1/steps/7 -H 'content-type: application/json' -d '{"position":-1}'
+```
+
 ### Löschen
 
 Es wird **nichts automatisch mitgelöscht**. Ein Rezept lässt sich erst löschen, wenn keine
@@ -201,12 +214,14 @@ als Ware oder als Ersatz nutzt. Die Datenbank erzwingt diese Regeln selbst
 
 ### Datenbank-Updates
 
-Das Schema hat eine Versionsnummer (`PRAGMA user_version`, aktuell 4). Beim Start bringt die API
+Das Schema hat eine Versionsnummer (`PRAGMA user_version`, aktuell 5). Beim Start bringt die API
 eine ältere Datenbank automatisch auf den neuen Stand:
 
 - Aus Version 1 wandert das alte `prepMinutes` (war als Arbeitszeit gedacht) nach `workingMinutes`.
 - Ab Version 4 wird jeder bisherige Zutaten-Name (und jeder Ersatz-Text) zu einer Ware;
   gleiche Namen werden zu einer Ware zusammengefasst.
+- Ab Version 5 dürfen Schritte negative Positionen haben (optionale Vorbereitungen); bestehende
+  Schritte bleiben unverändert.
  Vor einem Update ein Backup
 machen: `docker compose cp recipe-api:/app/data ./backup`.
 
@@ -262,6 +277,6 @@ server/
   test/
     api.test.js       Verhalten der API
     openapi.test.js   API-Antworten gegen openapi.yaml prüfen
-    db.test.js        Regeln der Datenbank und Migrationen (v1, v3 → v4)
+    db.test.js        Regeln der Datenbank und Migrationen (v1, v3, v4 → v5)
   openapi.yaml      API-Beschreibung (OpenAPI 3.1)
 ```

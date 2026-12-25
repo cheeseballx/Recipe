@@ -180,31 +180,50 @@ function IngredientForm({ initial, submitLabel, onSubmit, onCancel }) {
 // ---------- Schritte ----------
 
 function StepsEditor({ recipe, reload }) {
-  const [editing, setEditing] = useState(null);
+  const [editing, setEditing] = useState(null); // Schritt-ID, 'new-prep' oder 'new-work'
   const { busy, error, setError, run } = useAction();
   const rid = recipe.id;
   const act = async (fn) => {
     if ((await run(fn)) !== undefined) { setEditing(null); reload(); }
   };
+  const prep = recipe.steps.filter((s) => s.preparation);
+  const work = recipe.steps.filter((s) => !s.preparation);
+
+  // Eine Gruppe: Vorbereitungen (negative Positionen) oder Arbeitsschritte (positive)
+  const group = (steps, preparation) => {
+    const sign = preparation ? -1 : 1;
+    const newKey = preparation ? 'new-prep' : 'new-work';
+    return h(Fragment, null,
+      h('ol', { className: 'rows steps-edit' }, steps.map((s, i) => (editing === s.id
+        ? h('li', { key: s.id, className: 'row editing' },
+          h(StepForm, { initial: s, submitLabel: 'Speichern', onCancel: () => setEditing(null), onSubmit: (data) => act(() => api.updateStep(rid, s.id, data)) }))
+        : h('li', { key: s.id, className: 'row' },
+          h('span', { className: preparation ? 'num prep' : 'num' }, preparation ? `V${-s.position}` : s.position),
+          h('div', { className: 'grow' }, s.title && h('strong', null, s.title), h('p', null, s.text)),
+          h('div', { className: 'actions' },
+            h(MoveButtons, { index: i, count: steps.length, disabled: busy, onMove: (position) => act(() => api.updateStep(rid, s.id, { position: sign * position })) }),
+            h('button', {
+              type: 'button', className: 'secondary', disabled: busy,
+              title: preparation ? 'Wird ein normaler Arbeitsschritt (ans Ende)' : 'Wird eine optionale Vorbereitung (ans Ende)',
+              onClick: () => act(() => api.updateStep(rid, s.id, { preparation: !preparation })),
+            }, preparation ? '→ Arbeitsschritt' : '→ Vorbereitung'),
+            h('button', { type: 'button', className: 'secondary', onClick: () => setEditing(s.id) }, 'Ändern'),
+            h('button', { type: 'button', className: 'danger', disabled: busy, onClick: () => act(() => api.deleteStep(rid, s.id)) }, 'Löschen')))))),
+      editing === newKey
+        ? h('div', { className: 'row editing' },
+          h(StepForm, { submitLabel: 'Hinzufügen', onCancel: () => setEditing(null), onSubmit: (data) => act(() => api.addStep(rid, { ...data, preparation })) }))
+        : h('button', { type: 'button', className: preparation ? 'secondary' : undefined, onClick: () => setEditing(newKey) }, preparation ? '+ Vorbereitung' : '+ Schritt'));
+  };
 
   return h('section', { className: 'panel' },
+    h('h2', null, 'Vorbereitung (optional)'),
+    h('p', { className: 'muted small' }, 'Was man vorab erledigen kann, z. B. am Vortag. Wird vor den Arbeitsschritten angezeigt (V1, V2 …).'),
+    prep.length === 0 && h('p', { className: 'muted' }, 'Keine Vorbereitungen.'),
+    group(prep, true),
     h('h2', null, 'Zubereitung'),
-    recipe.steps.length === 0 && h('p', { className: 'muted' }, 'Noch keine Schritte.'),
-    h('ol', { className: 'rows steps-edit' }, recipe.steps.map((s, i) => (editing === s.id
-      ? h('li', { key: s.id, className: 'row editing' },
-        h(StepForm, { initial: s, submitLabel: 'Speichern', onCancel: () => setEditing(null), onSubmit: (data) => act(() => api.updateStep(rid, s.id, data)) }))
-      : h('li', { key: s.id, className: 'row' },
-        h('span', { className: 'num' }, s.position),
-        h('div', { className: 'grow' }, s.title && h('strong', null, s.title), h('p', null, s.text)),
-        h('div', { className: 'actions' },
-          h(MoveButtons, { index: i, count: recipe.steps.length, disabled: busy, onMove: (position) => act(() => api.updateStep(rid, s.id, { position })) }),
-          h('button', { type: 'button', className: 'secondary', onClick: () => setEditing(s.id) }, 'Ändern'),
-          h('button', { type: 'button', className: 'danger', disabled: busy, onClick: () => act(() => api.deleteStep(rid, s.id)) }, 'Löschen')))))),
-    h(ErrorBox, { error, onClose: () => setError(null) }),
-    editing === 'new'
-      ? h('div', { className: 'row editing' },
-        h(StepForm, { submitLabel: 'Hinzufügen', onCancel: () => setEditing(null), onSubmit: (data) => act(() => api.addStep(rid, data)) }))
-      : h('button', { type: 'button', onClick: () => setEditing('new') }, '+ Schritt'));
+    work.length === 0 && h('p', { className: 'muted' }, 'Noch keine Schritte.'),
+    group(work, false),
+    h(ErrorBox, { error, onClose: () => setError(null) }));
 }
 
 function StepForm({ initial, submitLabel, onSubmit, onCancel }) {

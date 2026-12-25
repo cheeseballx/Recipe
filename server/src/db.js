@@ -3,16 +3,16 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 /** Aktuelle Schema-Version (steht in PRAGMA user_version). */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 /*
- * Schema v4
+ * Schema v5
  *
  * - Keine automatischen Löschketten (kein ON DELETE CASCADE / SET NULL).
  *   Alle Fremdschlüssel sind RESTRICT: Eine Zeile lässt sich erst löschen,
  *   wenn nichts mehr auf sie verweist.
  * - Das Titelbild muss zum selben Rezept gehören (zusammengesetzter Fremdschlüssel).
- * - Positionen sind je Rezept eindeutig und >= 1.
+ * - Positionen sind je Rezept eindeutig und >= 1 – außer bei Schritten (siehe STEPS).
  * - Wertebereiche werden per CHECK von der Datenbank selbst geprüft.
  * - Zutaten verweisen auf Waren (goods) statt einen eigenen Namen zu speichern.
  */
@@ -57,6 +57,20 @@ CREATE INDEX idx_ingredients_replacement_3 ON ingredients (ref_common_replacemen
 CREATE INDEX idx_ingredients_replacement_4 ON ingredients (ref_common_replacement_4);
 `;
 
+const STEPS = `
+CREATE TABLE steps (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  recipe_id INTEGER NOT NULL REFERENCES recipes (id) ON DELETE RESTRICT,
+  -- Position > 0: Arbeitsschritt 1, 2, 3 …
+  -- Position < 0: optionale Vorbereitung, die man vorab erledigen kann: -1 = erste, -2 = zweite …
+  -- 0 gibt es nicht. Beide Gruppen sind je Rezept lückenlos nummeriert (sorgt die API).
+  position  INTEGER NOT NULL CHECK (position <> 0),
+  title     TEXT,
+  text      TEXT    NOT NULL CHECK (length(trim(text)) > 0),
+  UNIQUE (recipe_id, position)
+);
+`;
+
 const SCHEMA = GOODS + `
 CREATE TABLE recipes (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -83,15 +97,7 @@ CREATE TABLE recipes (
 );
 
 ` + INGREDIENTS + `
-CREATE TABLE steps (
-  id        INTEGER PRIMARY KEY AUTOINCREMENT,
-  recipe_id INTEGER NOT NULL REFERENCES recipes (id) ON DELETE RESTRICT,
-  position  INTEGER NOT NULL CHECK (position >= 1),
-  title     TEXT,
-  text      TEXT    NOT NULL CHECK (length(trim(text)) > 0),
-  UNIQUE (recipe_id, position)
-);
-
+` + STEPS + `
 CREATE TABLE tags (
   recipe_id INTEGER NOT NULL REFERENCES recipes (id) ON DELETE RESTRICT,
   name      TEXT    NOT NULL CHECK (length(trim(name)) > 0),
@@ -150,7 +156,8 @@ export function migrate(db) {
     } else if (version < 2) {
       migrateV1(db); // baut alle Tabellen direkt im aktuellen SCHEMA neu
     } else {
-      migrateV2V3toV4(db);
+      if (version < 4) migrateV2V3toV4(db);
+      migrateV4toV5(db);
     }
     const problems = db.prepare('PRAGMA foreign_key_check').all();
     if (problems.length) throw new Error(`Fremdschlüssel verletzt nach Migration: ${JSON.stringify(problems)}`);
@@ -202,6 +209,16 @@ function migrateV2V3toV4(db) {
   db.exec('ALTER TABLE ingredients RENAME TO old_ingredients;');
   db.exec(GOODS + INGREDIENTS);
   copyIngredients(db, hasReplacements);
+}
+
+/** v4 → v5: Schritte dürfen negative Positionen haben (optionale Vorbereitungen). */
+function migrateV4toV5(db) {
+  db.exec(`
+    ALTER TABLE steps RENAME TO old_steps;
+    ${STEPS}
+    INSERT INTO steps (id, recipe_id, position, title, text) SELECT id, recipe_id, position, title, text FROM old_steps;
+    DROP TABLE old_steps;
+  `);
 }
 
 /**

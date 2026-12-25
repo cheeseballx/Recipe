@@ -9,6 +9,8 @@ export function RecipeView({ id }) {
   if (loading) return h(Loading);
   if (error) return h(ErrorBox, { error });
 
+  const prep = r.steps.filter((s) => s.preparation);
+  const work = r.steps.filter((s) => !s.preparation);
   const main = r.images.find((i) => i.id === shown) ?? (r.coverImage && r.images.find((i) => i.id === r.coverImage.id)) ?? r.images[0];
   const times = [
     ['Arbeitszeit', r.workingMinutes], ['davon Vorbereitung', r.prepMinutes], ['Wartezeit', r.waitMinutes],
@@ -51,9 +53,14 @@ export function RecipeView({ id }) {
               i.commonReplacements.length > 0 && h('span', { className: 'replacements' },
                 'oder: ', i.commonReplacements.map((g) => g.name).join(', '))))))),
       h('section', null,
+        prep.length > 0 && h('div', { className: 'prep-box' },
+          h('h2', null, 'Vorbereitung ', h('span', { className: 'muted small' }, '(optional, z. B. am Vortag)')),
+          h('ol', { className: 'steps prep' }, prep.map((s) => h('li', { key: s.id, 'data-n': `V${-s.position}` },
+            s.title && h('strong', null, s.title),
+            h('p', null, s.text))))),
         h('h2', null, 'Zubereitung'),
-        r.steps.length === 0 ? h('p', { className: 'muted' }, 'Keine Schritte eingetragen.')
-          : h('ol', { className: 'steps' }, r.steps.map((s) => h('li', { key: s.id },
+        work.length === 0 ? h('p', { className: 'muted' }, 'Keine Schritte eingetragen.')
+          : h('ol', { className: 'steps' }, work.map((s) => h('li', { key: s.id },
             s.title && h('strong', null, s.title),
             h('p', null, s.text)))))));
 }
