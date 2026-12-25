@@ -33,13 +33,28 @@ CREATE TABLE ingredients (
   amount                 REAL    CHECK (amount >= 0),
   unit                   TEXT,
   note                   TEXT,
-  -- Was man eher im Haus hat und stattdessen nehmen kann
-  ref_common_replacement INTEGER REFERENCES goods (id) ON DELETE RESTRICT
-                                 CHECK (ref_common_replacement <> ref_good),
-  UNIQUE (recipe_id, position)
+  -- Bis zu 4 Ersatz-Waren, die man eher im Haus hat (1 = beste Wahl)
+  ref_common_replacement_1 INTEGER REFERENCES goods (id) ON DELETE RESTRICT,
+  ref_common_replacement_2 INTEGER REFERENCES goods (id) ON DELETE RESTRICT,
+  ref_common_replacement_3 INTEGER REFERENCES goods (id) ON DELETE RESTRICT,
+  ref_common_replacement_4 INTEGER REFERENCES goods (id) ON DELETE RESTRICT,
+  UNIQUE (recipe_id, position),
+  -- Ohne Lücken: 2 nur mit 1, 3 nur mit 2, 4 nur mit 3
+  CHECK (ref_common_replacement_2 IS NULL OR ref_common_replacement_1 IS NOT NULL),
+  CHECK (ref_common_replacement_3 IS NULL OR ref_common_replacement_2 IS NOT NULL),
+  CHECK (ref_common_replacement_4 IS NULL OR ref_common_replacement_3 IS NOT NULL),
+  -- Kein Ersatz ist die Ware selbst, und keiner kommt doppelt vor
+  CHECK (ref_common_replacement_1 <> ref_good AND ref_common_replacement_2 <> ref_good
+     AND ref_common_replacement_3 <> ref_good AND ref_common_replacement_4 <> ref_good),
+  CHECK (ref_common_replacement_1 <> ref_common_replacement_2 AND ref_common_replacement_1 <> ref_common_replacement_3
+     AND ref_common_replacement_1 <> ref_common_replacement_4 AND ref_common_replacement_2 <> ref_common_replacement_3
+     AND ref_common_replacement_2 <> ref_common_replacement_4 AND ref_common_replacement_3 <> ref_common_replacement_4)
 );
 CREATE INDEX idx_ingredients_good ON ingredients (ref_good);
-CREATE INDEX idx_ingredients_replacement ON ingredients (ref_common_replacement);
+CREATE INDEX idx_ingredients_replacement_1 ON ingredients (ref_common_replacement_1);
+CREATE INDEX idx_ingredients_replacement_2 ON ingredients (ref_common_replacement_2);
+CREATE INDEX idx_ingredients_replacement_3 ON ingredients (ref_common_replacement_3);
+CREATE INDEX idx_ingredients_replacement_4 ON ingredients (ref_common_replacement_4);
 `;
 
 const SCHEMA = GOODS + `
@@ -184,7 +199,7 @@ function copyIngredients(db, hasReplacements) {
     INSERT OR IGNORE INTO goods (name) SELECT trim(name) FROM old_ingredients ORDER BY id;
     ${hasReplacements ? `INSERT OR IGNORE INTO goods (name) SELECT trim(common_replacements) FROM old_ingredients
       WHERE length(trim(common_replacements)) > 0 ORDER BY id;` : ''}
-    INSERT INTO ingredients (id, recipe_id, position, ref_good, amount, unit, note, ref_common_replacement)
+    INSERT INTO ingredients (id, recipe_id, position, ref_good, amount, unit, note, ref_common_replacement_1)
       SELECT o.id, o.recipe_id, ROW_NUMBER() OVER (PARTITION BY o.recipe_id ORDER BY o.position, o.id),
              g.id, o.amount, o.unit, o.note,
              ${hasReplacements ? 'CASE WHEN r.id = g.id THEN NULL ELSE r.id END' : 'NULL'}
