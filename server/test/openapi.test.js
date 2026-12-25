@@ -162,8 +162,16 @@ test('Antworten der API entsprechen openapi.yaml', async () => {
   await call('delete', `${R}/${id}/images/${one.body.id}`, IMGID);
   await call('delete', `${R}/${id}/images/${one.body.id}`, IMGID);
 
+  // Titelbild ist geschützt
+  assert.equal((await call('delete', `${R}/${id}/images/${two.body[0].id}`, IMGID)).status, 409);
+
   await call('get', '/api/tags', '/api/tags');
   await call('get', '/api/health', '/api/health');
-  await call('delete', `${R}/${id}`, RID);
-  await call('delete', `${R}/${id}`, RID);
+
+  // Rezept mit Verweisen lässt sich nicht löschen
+  assert.equal((await call('delete', `${R}/${id}`, RID)).status, 409);
+  await call('patch', `${R}/${id}`, RID, { coverImageId: null, tags: [], ingredients: [], steps: [] });
+  for (const img of (await call('get', `${R}/${id}/images`, IMG)).body) await call('delete', `${R}/${id}/images/${img.id}`, IMGID);
+  assert.equal((await call('delete', `${R}/${id}`, RID)).status, 204);
+  assert.equal((await call('delete', `${R}/${id}`, RID)).status, 404);
 });

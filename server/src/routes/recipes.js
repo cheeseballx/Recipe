@@ -4,9 +4,9 @@ import { parseRecipeInput, parseId } from '../validation.js';
 import { SORT_KEYS } from '../repository.js';
 
 /**
- * @param {{ repo: import('../repository.js').RecipeRepository, images: import('../images.js').ImageStore }} deps
+ * @param {{ repo: import('../repository.js').RecipeRepository }} deps
  */
-export function recipesRouter({ repo, images }) {
+export function recipesRouter({ repo }) {
   const router = Router();
 
   const load = (id) => {
@@ -55,10 +55,9 @@ export function recipesRouter({ repo, images }) {
     res.json(repo.get(id));
   });
 
-  router.delete('/:id', async (req, res) => {
-    const files = repo.delete(parseId(req.params.id));
-    if (!files) throw notFound('Rezept');
-    await Promise.all(files.map((f) => images.remove(f)));
+  // Löschen nur, wenn keine Zutaten, Schritte, Tags oder Bilder mehr am Rezept hängen (sonst 409)
+  router.delete('/:id', (req, res) => {
+    if (!repo.delete(parseId(req.params.id))) throw notFound('Rezept');
     res.status(204).end();
   });
 

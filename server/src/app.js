@@ -39,7 +39,7 @@ export function createApp({ db, images, maxImageBytes = 10 * 1024 * 1024, corsOr
   app.get('/api/openapi.json', (req, res) => res.json(openapi.json));
   app.get('/api/tags', (req, res) => res.json(repo.tags()));
   app.use('/api/recipes/:id/images', imagesRouter({ repo, images, maxImageBytes }));
-  app.use('/api/recipes', recipesRouter({ repo, images }));
+  app.use('/api/recipes', recipesRouter({ repo }));
 
   // Hochgeladene Bilder ausliefern
   app.use('/uploads', express.static(images.dir, {
@@ -58,6 +58,10 @@ export function createApp({ db, images, maxImageBytes = 10 * 1024 * 1024, corsOr
     if (!(err instanceof ApiError)) {
       if (err.type === 'entity.parse.failed') apiErr = new ApiError(400, 'invalid_json', 'Request-Body ist kein gültiges JSON');
       else if (err.type === 'entity.too.large') apiErr = new ApiError(413, 'payload_too_large', 'Request-Body ist zu groß');
+      // Sicherheitsnetz: Regel der Datenbank verletzt (FOREIGN KEY, CHECK, UNIQUE)
+      else if (err.code === 'ERR_SQLITE_ERROR' && (err.errcode & 0xff) === 19) {
+        apiErr = new ApiError(409, 'conflict', 'Änderung verletzt eine Regel der Datenbank', [{ field: 'database', message: err.errstr ?? err.message }]);
+      }
       else if (err.status === 404 || err.statusCode === 404) apiErr = new ApiError(404, 'not_found', 'Datei nicht gefunden');
       else {
         console.error(err);

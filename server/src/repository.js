@@ -1,5 +1,5 @@
 import { transaction, fold } from './db.js';
-import { badRequest } from './errors.js';
+import { badRequest, conflict } from './errors.js';
 
 const now = () => new Date().toISOString();
 
@@ -92,10 +92,11 @@ export class RecipeRepository {
     return transaction(this.db, () => {
       const ts = now();
       const { lastInsertRowid } = this.db
-        .prepare(`INSERT INTO recipes (title, subtitle, description, servings, prep_minutes, wait_minutes, created_at, updated_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .prepare(`INSERT INTO recipes (title, subtitle, description, servings, prep_minutes, working_minutes, wait_minutes,
+                                       created_at, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(input.title, input.subtitle ?? null, input.description ?? null, input.servings ?? null,
-          input.prepMinutes ?? null, input.waitMinutes ?? null, ts, ts);
+          input.prepMinutes ?? null, input.workingMinutes ?? null, input.waitMinutes ?? null, ts, ts);
       const id = Number(lastInsertRowid);
       if (input.coverImageId != null) this.#assertImageOfRecipe(id, input.coverImageId);
       this.#replaceChildren(id, input);
@@ -108,7 +109,7 @@ export class RecipeRepository {
     return transaction(this.db, () => {
       const columns = {
         title: 'title', subtitle: 'subtitle', description: 'description', servings: 'servings',
-        prepMinutes: 'prep_minutes', waitMinutes: 'wait_minutes', coverImageId: 'cover_image_id',
+        prepMinutes: 'prep_minutes', workingMinutes: 'working_minutes', waitMinutes: 'wait_minutes', coverImageId: 'cover_image_id',
       };
       if (input.coverImageId != null) this.#assertImageOfRecipe(id, input.coverImageId);
 
@@ -128,11 +129,29 @@ export class RecipeRepository {
   }
 
   /** Löscht das Rezept und gibt die Dateinamen der zugehörigen Bilder zurück. */
+  /** Was verweist noch auf das Rezept? Leere Liste = darf gelöscht werden. */
+  references(id) {
+    const count = (table) => this.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE recipe_id = ?`).get(id).n;
+    const labels = { ingredients: 'Zutaten', steps: 'Schritte', tags: 'Tags', images: 'Bilder' };
+    return Object.entries(labels)
+      .map(([field, label]) => ({ field, count: count(field), label }))
+      .filter((r) => r.count > 0)
+      .map((r) => ({ field: r.field, message: `${r.count} ${r.label} verweisen noch auf das Rezept` }));
+  }
+
+  /**
+   * Löscht ein Rezept – aber nur, wenn nichts mehr darauf verweist.
+   * Gibt false zurück, wenn es das Rezept nicht gibt.
+   */
   delete(id) {
     return transaction(this.db, () => {
-      const files = this.db.prepare('SELECT filename FROM images WHERE recipe_id = ?').all(id).map((r) => r.filename);
-      const { changes } = this.db.prepare('DELETE FROM recipes WHERE id = ?').run(id);
-      return changes ? files : null;
+      if (!this.exists(id)) return false;
+      const refs = this.references(id);
+      if (refs.length) {
+        throw conflict('Rezept kann nicht gelöscht werden, solange noch Zutaten, Schritte, Tags oder Bilder daran hängen', refs);
+      }
+      this.db.prepare('DELETE FROM recipes WHERE id = ?').run(id);
+      return true;
     });
   }
 
@@ -183,6 +202,12 @@ export class RecipeRepository {
     return transaction(this.db, () => {
       const row = this.db.prepare('SELECT filename FROM images WHERE id = ? AND recipe_id = ?').get(imageId, recipeId);
       if (!row) return null;
+      const isCover = this.db.prepare('SELECT 1 FROM recipes WHERE id = ? AND cover_image_id = ?').get(recipeId, imageId);
+      if (isCover) {
+        throw conflict('Bild ist das Titelbild des Rezepts und kann nicht gelöscht werden', [
+          { field: 'coverImageId', message: 'zuerst am Rezept ein anderes Titelbild setzen oder coverImageId auf null' },
+        ]);
+      }
       this.db.prepare('DELETE FROM images WHERE id = ?').run(imageId);
       this.#renumberImages(
         this.db.prepare('SELECT id FROM images WHERE recipe_id = ? ORDER BY position').all(recipeId).map((r) => r.id),
@@ -203,9 +228,8 @@ export class RecipeRepository {
 
   #base(row, images) {
     const cover = images.find((i) => i.id === row.cover_image_id) ?? images[0] ?? null;
-    const total = row.prep_minutes == null && row.wait_minutes == null
-      ? null
-      : (row.prep_minutes ?? 0) + (row.wait_minutes ?? 0);
+    const parts = [row.prep_minutes, row.working_minutes, row.wait_minutes];
+    const total = parts.every((m) => m == null) ? null : parts.reduce((sum, m) => sum + (m ?? 0), 0);
     return {
       id: row.id,
       title: row.title,
@@ -213,6 +237,7 @@ export class RecipeRepository {
       description: row.description,
       servings: row.servings,
       prepMinutes: row.prep_minutes,
+      workingMinutes: row.working_minutes,
       waitMinutes: row.wait_minutes,
       totalMinutes: total,
       tags: this.db.prepare('SELECT name FROM tags WHERE recipe_id = ? ORDER BY rowid').all(row.id).map((t) => t.name),
@@ -253,8 +278,12 @@ export class RecipeRepository {
     }
   }
 
+  /** Setzt die Positionen auf 1..n in der Reihenfolge von ids. */
   #renumberImages(ids) {
+    // Positionen sind je Rezept eindeutig: erst aus dem Weg schieben, dann final setzen
+    const park = this.db.prepare('UPDATE images SET position = position + 1000000 WHERE id = ?');
     const upd = this.db.prepare('UPDATE images SET position = ? WHERE id = ?');
+    for (const imgId of ids) park.run(imgId);
     ids.forEach((imgId, idx) => upd.run(idx + 1, imgId));
   }
 

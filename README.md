@@ -43,7 +43,7 @@ Datenbank und Bilder liegen im Docker-Volume `recipe_recipe-data` und bleiben be
 | Status / Healthcheck | `docker compose ps` |
 | Logs ansehen | `docker compose logs -f` |
 | Stoppen | `docker compose down` |
-| Update einspielen | `git pull && docker compose up -d --build` |
+| Update einspielen | `git pull && docker compose up -d --build` (vorher Backup, siehe unten) |
 | Backup nach `./backup/` | `docker compose cp recipe-api:/app/data ./backup` |
 | Alles inkl. Daten löschen | `docker compose down -v` ⚠️ |
 
@@ -77,12 +77,12 @@ mitgeändert werden, sonst schlagen die Tests fehl.
 | `GET` | `/api/recipes/:id` | Rezept mit Zutaten, Schritten, Bildern |
 | `PUT` | `/api/recipes/:id` | Komplett ersetzen (fehlende Felder werden geleert) |
 | `PATCH` | `/api/recipes/:id` | Nur übergebene Felder ändern |
-| `DELETE` | `/api/recipes/:id` | Rezept inkl. Bilddateien löschen |
+| `DELETE` | `/api/recipes/:id` | Rezept löschen – nur wenn nichts mehr daran hängt (sonst `409`) |
 | `GET` | `/api/recipes/:id/images` | Bilder eines Rezepts |
 | `POST` | `/api/recipes/:id/images` | Bild(er) hochladen (multipart, Feld `image`, optional `caption`) |
 | `GET` | `/api/recipes/:id/images/:imageId` | Bild-Metadaten |
 | `PATCH` | `/api/recipes/:id/images/:imageId` | `caption` / `position` (Reihenfolge) ändern |
-| `DELETE` | `/api/recipes/:id/images/:imageId` | Bild löschen |
+| `DELETE` | `/api/recipes/:id/images/:imageId` | Bild löschen – nicht, solange es Titelbild ist (sonst `409`) |
 | `GET` | `/uploads/:datei` | Die eigentliche Bilddatei (= `url` eines Bildes) |
 | `GET` | `/api/tags` | Alle Tags mit Anzahl |
 | `GET` | `/api/openapi.yaml` | OpenAPI-3.1-Beschreibung als YAML |
@@ -96,7 +96,8 @@ mitgeändert werden, sonst schlagen die Tests fehl.
   "subtitle": "Wie bei Oma",
   "description": "Dünn und goldbraun.",
   "servings": 2,
-  "prepMinutes": 15,
+  "prepMinutes": 5,
+  "workingMinutes": 15,
   "waitMinutes": 10,
   "tags": ["Frühstück", "Süß"],
   "ingredients": [
@@ -116,6 +117,32 @@ mitgeändert werden, sonst schlagen die Tests fehl.
 - `tags`, `ingredients` und `steps` werden bei `PUT`/`PATCH` immer als ganze Liste ersetzt.
 - Antworten enthalten zusätzlich `id`, `totalMinutes`, `images`, `coverImage`, `createdAt`, `updatedAt`.
 - `coverImage` ist das Bild aus `coverImageId` oder sonst das erste Bild.
+- Zeiten in Minuten: `prepMinutes` = Vorbereitung, `workingMinutes` = eigentliche Arbeitszeit,
+  `waitMinutes` = Warte-, Ruhe- oder Backzeit. `totalMinutes` ist die Summe.
+
+### Löschen
+
+Es wird **nichts automatisch mitgelöscht**. Ein Rezept lässt sich erst löschen, wenn keine
+Zutaten, Schritte, Tags und Bilder mehr daran hängen. Sonst antwortet die API mit `409` und
+nennt in `details`, was noch da ist:
+
+```bash
+curl -X PATCH localhost:3002/api/recipes/1 -H 'content-type: application/json' \
+  -d '{"ingredients":[],"steps":[],"tags":[],"coverImageId":null}'
+curl -X DELETE localhost:3002/api/recipes/1/images/2     # jedes Bild einzeln
+curl -X DELETE localhost:3002/api/recipes/1              # jetzt 204
+```
+
+Ein Bild, das als Titelbild gesetzt ist, lässt sich ebenfalls erst löschen, wenn `coverImageId`
+geändert oder auf `null` gesetzt wurde. Die Datenbank erzwingt diese Regeln selbst
+(Fremdschlüssel mit `ON DELETE RESTRICT`), nicht nur die API.
+
+### Datenbank-Updates
+
+Das Schema hat eine Versionsnummer (`PRAGMA user_version`, aktuell 2). Beim Start bringt die API
+eine ältere Datenbank automatisch auf den neuen Stand. Von Version 1 auf 2 wandert dabei das alte
+`prepMinutes` (war als Arbeitszeit gedacht) nach `workingMinutes`. Vor einem Update ein Backup
+machen: `docker compose cp recipe-api:/app/data ./backup`.
 
 ### Beispiele
 
@@ -139,7 +166,7 @@ curl 'localhost:3002/api/recipes?q=mehl&tag=frühstück'
 
 ### Fehler
 
-Alle Fehler haben dieselbe Form und passende Statuscodes (400, 404, 413, 415, 500):
+Alle Fehler haben dieselbe Form und passende Statuscodes (400, 404, 409, 413, 415, 500):
 
 ```json
 { "error": { "code": "validation_error", "message": "Ungültige Eingabe",
@@ -159,7 +186,7 @@ server/
     index.js        Start (Port, DB öffnen)
     app.js          Express-App, CORS, Fehlerbehandlung
     config.js       Umgebungsvariablen
-    db.js           SQLite-Schema
+    db.js           SQLite-Schema und Migrationen
     repository.js   Datenzugriff (Rezepte, Zutaten, Schritte, Tags, Bilder)
     validation.js   Eingabeprüfung
     images.js       Speichern/Prüfen der Bilddateien
@@ -168,5 +195,6 @@ server/
   test/
     api.test.js       Verhalten der API
     openapi.test.js   API-Antworten gegen openapi.yaml prüfen
+    db.test.js        Regeln der Datenbank und Migration v1 → v2
   openapi.yaml      API-Beschreibung (OpenAPI 3.1)
 ```

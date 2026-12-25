@@ -74,7 +74,7 @@ function step(errors, item, field) {
 }
 
 const RECIPE_FIELDS = [
-  'title', 'subtitle', 'description', 'servings', 'prepMinutes', 'waitMinutes',
+  'title', 'subtitle', 'description', 'servings', 'prepMinutes', 'workingMinutes', 'waitMinutes',
   'tags', 'ingredients', 'steps', 'coverImageId',
 ];
 const READ_ONLY_FIELDS = ['id', 'images', 'coverImage', 'createdAt', 'updatedAt', 'totalMinutes'];
@@ -98,6 +98,7 @@ export function parseRecipeInput(body, { partial = false } = {}) {
   if (has('description')) out.description = text(errors, 'description', body.description, { max: 20_000 });
   if (has('servings')) out.servings = integer(errors, 'servings', body.servings, { min: 1, max: 1000 });
   if (has('prepMinutes')) out.prepMinutes = integer(errors, 'prepMinutes', body.prepMinutes);
+  if (has('workingMinutes')) out.workingMinutes = integer(errors, 'workingMinutes', body.workingMinutes);
   if (has('waitMinutes')) out.waitMinutes = integer(errors, 'waitMinutes', body.waitMinutes);
   if (has('coverImageId')) out.coverImageId = integer(errors, 'coverImageId', body.coverImageId, { min: 1, max: Number.MAX_SAFE_INTEGER });
 

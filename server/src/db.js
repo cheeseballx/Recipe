@@ -2,59 +2,75 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
+/** Aktuelle Schema-Version (steht in PRAGMA user_version). */
+export const SCHEMA_VERSION = 2;
+
+/*
+ * Schema v2
+ *
+ * - Keine automatischen Löschketten (kein ON DELETE CASCADE / SET NULL).
+ *   Alle Fremdschlüssel sind RESTRICT: Eine Zeile lässt sich erst löschen,
+ *   wenn nichts mehr auf sie verweist.
+ * - Das Titelbild muss zum selben Rezept gehören (zusammengesetzter Fremdschlüssel).
+ * - Positionen sind je Rezept eindeutig und >= 1.
+ * - Wertebereiche werden per CHECK von der Datenbank selbst geprüft.
+ */
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS recipes (
-  id             INTEGER PRIMARY KEY AUTOINCREMENT,
-  title          TEXT    NOT NULL,
-  subtitle       TEXT,
-  description    TEXT,
-  servings       INTEGER,
-  prep_minutes   INTEGER,
-  wait_minutes   INTEGER,
-  cover_image_id INTEGER REFERENCES images(id) ON DELETE SET NULL,
-  created_at     TEXT    NOT NULL,
-  updated_at     TEXT    NOT NULL
+CREATE TABLE recipes (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  title           TEXT    NOT NULL CHECK (length(trim(title)) > 0),
+  subtitle        TEXT,
+  description     TEXT,
+  servings        INTEGER CHECK (servings >= 1),
+  prep_minutes    INTEGER CHECK (prep_minutes >= 0),
+  working_minutes INTEGER CHECK (working_minutes >= 0),
+  wait_minutes    INTEGER CHECK (wait_minutes >= 0),
+  cover_image_id  INTEGER,
+  created_at      TEXT    NOT NULL,
+  updated_at      TEXT    NOT NULL,
+  FOREIGN KEY (id, cover_image_id) REFERENCES images (recipe_id, id) ON DELETE RESTRICT
 );
 
-CREATE TABLE IF NOT EXISTS ingredients (
+CREATE TABLE ingredients (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
-  recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
-  position  INTEGER NOT NULL,
-  name      TEXT    NOT NULL,
-  amount    REAL,
+  recipe_id INTEGER NOT NULL REFERENCES recipes (id) ON DELETE RESTRICT,
+  position  INTEGER NOT NULL CHECK (position >= 1),
+  name      TEXT    NOT NULL CHECK (length(trim(name)) > 0),
+  amount    REAL    CHECK (amount >= 0),
   unit      TEXT,
-  note      TEXT
+  note      TEXT,
+  UNIQUE (recipe_id, position)
 );
-CREATE INDEX IF NOT EXISTS idx_ingredients_recipe ON ingredients(recipe_id, position);
 
-CREATE TABLE IF NOT EXISTS steps (
+CREATE TABLE steps (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
-  recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
-  position  INTEGER NOT NULL,
+  recipe_id INTEGER NOT NULL REFERENCES recipes (id) ON DELETE RESTRICT,
+  position  INTEGER NOT NULL CHECK (position >= 1),
   title     TEXT,
-  text      TEXT    NOT NULL
+  text      TEXT    NOT NULL CHECK (length(trim(text)) > 0),
+  UNIQUE (recipe_id, position)
 );
-CREATE INDEX IF NOT EXISTS idx_steps_recipe ON steps(recipe_id, position);
 
-CREATE TABLE IF NOT EXISTS tags (
-  recipe_id INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
-  name      TEXT    NOT NULL COLLATE NOCASE,
+CREATE TABLE tags (
+  recipe_id INTEGER NOT NULL REFERENCES recipes (id) ON DELETE RESTRICT,
+  name      TEXT    NOT NULL CHECK (length(trim(name)) > 0),
   PRIMARY KEY (recipe_id, name)
 );
-CREATE INDEX IF NOT EXISTS idx_tags_name ON tags(name);
+CREATE INDEX idx_tags_name ON tags (name);
 
-CREATE TABLE IF NOT EXISTS images (
+CREATE TABLE images (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
-  recipe_id     INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+  recipe_id     INTEGER NOT NULL REFERENCES recipes (id) ON DELETE RESTRICT,
   filename      TEXT    NOT NULL UNIQUE,
   original_name TEXT,
-  mime_type     TEXT    NOT NULL,
-  size          INTEGER NOT NULL,
+  mime_type     TEXT    NOT NULL CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif')),
+  size          INTEGER NOT NULL CHECK (size >= 0),
   caption       TEXT,
-  position      INTEGER NOT NULL,
-  created_at    TEXT    NOT NULL
+  position      INTEGER NOT NULL CHECK (position >= 1),
+  created_at    TEXT    NOT NULL,
+  UNIQUE (recipe_id, position),
+  UNIQUE (recipe_id, id)
 );
-CREATE INDEX IF NOT EXISTS idx_images_recipe ON images(recipe_id, position);
 `;
 
 /** Groß-/Kleinschreibung für die Suche angleichen (auch Umlaute). */
@@ -63,11 +79,73 @@ export const fold = (value) => (value == null ? null : String(value).toLocaleLow
 export function openDatabase(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA foreign_keys = ON;');
   db.function('fold', { deterministic: true }, fold);
   if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
-  db.exec(SCHEMA);
+  migrate(db);
+  db.exec('PRAGMA foreign_keys = ON;');
   return db;
+}
+
+/** Bringt eine neue oder ältere Datenbank auf SCHEMA_VERSION. */
+export function migrate(db) {
+  const version = db.prepare('PRAGMA user_version').get().user_version;
+  const hasRecipes = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'recipes'").get();
+
+  if (version === SCHEMA_VERSION) return;
+  if (version > SCHEMA_VERSION) {
+    throw new Error(`Datenbank hat Schema-Version ${version}, diese API kennt nur bis ${SCHEMA_VERSION}`);
+  }
+
+  // Tabellen-Umbau nach SQLite-Anleitung: Fremdschlüssel aus, alles in einer Transaktion
+  db.exec('PRAGMA foreign_keys = OFF;');
+  transaction(db, () => {
+    if (!hasRecipes) {
+      db.exec(SCHEMA);
+    } else {
+      migrateV1toV2(db);
+    }
+    const problems = db.prepare('PRAGMA foreign_key_check').all();
+    if (problems.length) throw new Error(`Fremdschlüssel verletzt nach Migration: ${JSON.stringify(problems)}`);
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+  });
+}
+
+/**
+ * v1 → v2
+ * - Neue Spalte working_minutes. Das alte prep_minutes war als "Arbeitszeit" beschrieben,
+ *   daher wandert der Wert nach working_minutes; prep_minutes (Vorbereitung) ist danach leer.
+ * - CASCADE / SET NULL entfernt, CHECKs und eindeutige Positionen ergänzt.
+ * - Tags ohne COLLATE NOCASE (Duplikate verhindert die API).
+ */
+function migrateV1toV2(db) {
+  for (const t of ['recipes', 'ingredients', 'steps', 'tags', 'images']) {
+    db.exec(`ALTER TABLE ${t} RENAME TO old_${t};`);
+  }
+  // Alte Indizes hängen an den umbenannten Tabellen und würden die neuen Namen blockieren
+  for (const { name } of db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%'").all()) {
+    db.exec(`DROP INDEX ${name};`);
+  }
+  db.exec(SCHEMA);
+  db.exec(`
+    INSERT INTO images (id, recipe_id, filename, original_name, mime_type, size, caption, position, created_at)
+      SELECT id, recipe_id, filename, original_name, mime_type, size, caption,
+             ROW_NUMBER() OVER (PARTITION BY recipe_id ORDER BY position, id), created_at
+      FROM old_images;
+    INSERT INTO recipes (id, title, subtitle, description, servings, prep_minutes, working_minutes, wait_minutes,
+                         cover_image_id, created_at, updated_at)
+      SELECT r.id, r.title, r.subtitle, r.description, r.servings, NULL, r.prep_minutes, r.wait_minutes,
+             (SELECT i.id FROM old_images i WHERE i.id = r.cover_image_id AND i.recipe_id = r.id),
+             r.created_at, r.updated_at
+      FROM old_recipes r;
+    INSERT INTO ingredients (id, recipe_id, position, name, amount, unit, note)
+      SELECT id, recipe_id, ROW_NUMBER() OVER (PARTITION BY recipe_id ORDER BY position, id), name, amount, unit, note
+      FROM old_ingredients;
+    INSERT INTO steps (id, recipe_id, position, title, text)
+      SELECT id, recipe_id, ROW_NUMBER() OVER (PARTITION BY recipe_id ORDER BY position, id), title, text
+      FROM old_steps;
+    INSERT OR IGNORE INTO tags (recipe_id, name) SELECT recipe_id, name FROM old_tags;
+  `);
+  for (const t of ['tags', 'steps', 'ingredients', 'recipes', 'images']) db.exec(`DROP TABLE old_${t};`);
 }
 
 /** Führt fn in einer Transaktion aus (Rollback bei Fehler). */

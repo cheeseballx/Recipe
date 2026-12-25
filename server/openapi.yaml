@@ -167,11 +167,30 @@ paths:
       tags: [Rezepte]
       operationId: deleteRecipe
       summary: Rezept löschen
-      description: Löscht das Rezept inklusive aller Bilder und Bilddateien.
+      description: |
+        Löscht das Rezept – aber **nur, wenn nichts mehr darauf verweist**. Es wird nichts
+        automatisch mitgelöscht.
+
+        Hängen noch Zutaten, Schritte, Tags oder Bilder daran, kommt `409` und `details`
+        nennt, was noch da ist. Vorher also z. B. per PATCH
+        `{ "ingredients": [], "steps": [], "tags": [], "coverImageId": null }` leeren
+        und die Bilder einzeln löschen.
       responses:
         '204': { description: Gelöscht }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Es hängen noch Zutaten, Schritte, Tags oder Bilder am Rezept
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error:
+                  code: conflict
+                  message: Rezept kann nicht gelöscht werden, solange noch Zutaten, Schritte, Tags oder Bilder daran hängen
+                  details:
+                    - { field: ingredients, message: 3 Zutaten verweisen noch auf das Rezept }
+                    - { field: images, message: 1 Bilder verweisen noch auf das Rezept }
 
   /api/recipes/{id}/images:
     parameters:
@@ -294,12 +313,25 @@ paths:
       operationId: deleteImage
       summary: Bild löschen
       description: |
-        Löscht Bild und Datei. War es das Titelbild, ist danach wieder das erste Bild
-        das Titelbild.
+        Löscht Bild und Datei. Die übrigen Bilder rücken nach.
+
+        Ist das Bild als Titelbild (`coverImageId`) gesetzt, kommt `409`. Dann zuerst am
+        Rezept ein anderes Titelbild setzen oder `coverImageId` auf `null`.
       responses:
         '204': { description: Gelöscht }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Bild ist noch als Titelbild gesetzt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error:
+                  code: conflict
+                  message: Bild ist das Titelbild des Rezepts und kann nicht gelöscht werden
+                  details:
+                    - { field: coverImageId, message: zuerst am Rezept ein anderes Titelbild setzen oder coverImageId auf null }
 
   /uploads/{filename}:
     get:
@@ -446,7 +478,11 @@ components:
           minimum: 1
           maximum: 1000
         prepMinutes:
-          description: Arbeitszeit in Minuten
+          description: Vorbereitungszeit in Minuten (z. B. Zutaten abwiegen, Ofen vorheizen)
+          type: [integer, 'null']
+          minimum: 0
+        workingMinutes:
+          description: Eigentliche Arbeitszeit in Minuten (aktiv kochen, kneten, schneiden …)
           type: [integer, 'null']
           minimum: 0
         waitMinutes:
@@ -562,7 +598,7 @@ components:
 
     RecipeSummary:
       type: object
-      required: [id, title, subtitle, description, servings, prepMinutes, waitMinutes, totalMinutes,
+      required: [id, title, subtitle, description, servings, prepMinutes, workingMinutes, waitMinutes, totalMinutes,
                  tags, coverImage, imageCount, createdAt, updatedAt]
       properties:
         id: { type: integer }
@@ -571,9 +607,10 @@ components:
         description: { type: [string, 'null'] }
         servings: { type: [integer, 'null'] }
         prepMinutes: { type: [integer, 'null'] }
+        workingMinutes: { type: [integer, 'null'] }
         waitMinutes: { type: [integer, 'null'] }
         totalMinutes:
-          description: prepMinutes + waitMinutes (`null`, wenn beide fehlen)
+          description: prepMinutes + workingMinutes + waitMinutes (`null`, wenn alle drei fehlen)
           type: [integer, 'null']
         tags:
           type: array
@@ -585,7 +622,7 @@ components:
 
     Recipe:
       type: object
-      required: [id, title, subtitle, description, servings, prepMinutes, waitMinutes, totalMinutes,
+      required: [id, title, subtitle, description, servings, prepMinutes, workingMinutes, waitMinutes, totalMinutes,
                  tags, ingredients, steps, images, coverImageId, coverImage, createdAt, updatedAt]
       properties:
         id: { type: integer }
@@ -594,8 +631,11 @@ components:
         description: { type: [string, 'null'] }
         servings: { type: [integer, 'null'] }
         prepMinutes: { type: [integer, 'null'] }
+        workingMinutes: { type: [integer, 'null'] }
         waitMinutes: { type: [integer, 'null'] }
-        totalMinutes: { type: [integer, 'null'] }
+        totalMinutes:
+          description: prepMinutes + workingMinutes + waitMinutes (`null`, wenn alle drei fehlen)
+          type: [integer, 'null']
         tags:
           type: array
           items: { type: string }
@@ -612,7 +652,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/Image' }
         coverImageId:
-          description: Explizit gesetztes Titelbild (oder `null`)
+          description: Explizit gesetztes Titelbild (oder `null`). Ein gesetztes Titelbild lässt sich nicht löschen.
           type: [integer, 'null']
         coverImage:
           description: Tatsächliches Titelbild – `coverImageId` oder sonst das erste Bild
@@ -649,7 +689,7 @@ components:
             code:
               type: string
               enum: [validation_error, invalid_json, not_found, payload_too_large,
-                     unsupported_media_type, internal_error]
+                     unsupported_media_type, conflict, internal_error]
             message: { type: string }
             details:
               description: Nur bei Validierungsfehlern
@@ -669,7 +709,8 @@ components:
         subtitle: Wie bei Oma
         description: Dünn, goldbraun und schnell gemacht.
         servings: 2
-        prepMinutes: 15
+        prepMinutes: 5
+        workingMinutes: 15
         waitMinutes: 10
         tags: [Frühstück, Süß]
         ingredients:
