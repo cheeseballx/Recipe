@@ -68,7 +68,7 @@ kein `npm install`. Dateien ändern, Seite neu laden, fertig.
   siehe `vendor/README.md`) und dann `js/main.js` als ES-Modul.
 - Statt JSX wird `h(...)` (= `React.createElement`) verwendet, z. B. `h('p', { className: 'x' }, 'Text')`.
 - Seiten über den URL-Hash: `#/` Übersicht, `#/rezept/3` ansehen, `#/rezept/3/bearbeiten`,
-  `#/neu`, `#/waren`.
+  `#/neu`, `#/waren`, `#/log` Änderungslog.
 
 | Datei | Inhalt |
 |---|---|
