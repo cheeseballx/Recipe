@@ -86,11 +86,8 @@ paths:
               vollständig:
                 $ref: '#/components/examples/Pfannkuchen'
               minimal:
-                summary: Nur Pflichtfeld und Kurzformen
-                value:
-                  title: Rührei
-                  ingredients: [3 Eier, Prise Salz]
-                  steps: [Eier verquirlen., In der Pfanne stocken lassen.]
+                summary: Nur Pflichtfeld
+                value: { title: Rührei }
       responses:
         '201':
           description: Rezept wurde angelegt
@@ -125,8 +122,9 @@ paths:
       operationId: updateRecipe
       summary: Rezept teilweise ändern
       description: |
-        Nur übergebene Felder werden geändert. Listen (`tags`, `ingredients`, `steps`)
-        werden dabei immer komplett ersetzt. `null` leert ein Feld.
+        Nur übergebene Felder werden geändert, `null` leert ein Feld. `tags` wird immer als
+        ganze Liste ersetzt. Zutaten und Schritte werden hier nicht geändert, sondern über
+        `/api/recipes/{id}/ingredients` und `/api/recipes/{id}/steps`.
       requestBody:
         required: true
         content:
@@ -136,11 +134,9 @@ paths:
               titelbild:
                 summary: Titelbild setzen
                 value: { coverImageId: 2 }
-              schritte:
-                summary: Titel und Schritte ändern
-                value:
-                  title: Pfannkuchen deluxe
-                  steps: [Teig rühren., Ausbacken., Mit Zimt und Zucker servieren.]
+              status:
+                summary: Titel und Status ändern
+                value: { title: Pfannkuchen deluxe, status: Oft gekocht }
       responses:
         '200':
           description: Das aktualisierte Rezept
@@ -159,9 +155,8 @@ paths:
         automatisch mitgelöscht.
 
         Hängen noch Zutaten, Schritte, Tags oder Bilder daran, kommt `409` und `details`
-        nennt, was noch da ist. Vorher also z. B. per PATCH
-        `{ "ingredients": [], "steps": [], "tags": [], "coverImageId": null }` leeren
-        und die Bilder einzeln löschen.
+        nennt, was noch da ist. Vorher also Zutaten, Schritte und Bilder einzeln löschen
+        und per PATCH `{ "tags": [], "coverImageId": null }` leeren.
       responses:
         '204': { description: Gelöscht }
         '400': { $ref: '#/components/responses/BadRequest' }
@@ -305,6 +300,38 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
 
   /api/goods:
+    get:
+      tags: [Waren]
+      operationId: listGoods
+      summary: Waren auflisten
+      description: Alphabetisch sortiert. Mit `q` z. B. für eine Auswahl beim Anlegen einer Zutat.
+      parameters:
+        - name: q
+          in: query
+          description: Teil des Namens, ohne Beachtung von Groß-/Kleinschreibung (auch Umlaute)
+          schema: { type: string, maxLength: 200 }
+          example: mehl
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Gefundene Waren
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GoodList' }
+              example:
+                items:
+                  - { id: 1, name: Mehl, description: null }
+                  - { id: 7, name: Vollkornmehl, description: Weizen, Type 1600 }
+                total: 2
+                limit: 100
+                offset: 0
+        '400': { $ref: '#/components/responses/BadRequest' }
+
     post:
       tags: [Waren]
       operationId: createGood
@@ -637,7 +664,6 @@ components:
               message: Ungültige Eingabe
               details:
                 - { field: title, message: ist ein Pflichtfeld }
-                - { field: 'steps[0].text', message: ist ein Pflichtfeld }
     NotFound:
       description: Nicht gefunden
       content:
@@ -657,7 +683,8 @@ components:
 
     RecipePatch:
       description: |
-        Alle Felder eines Rezepts, jeweils optional (für PATCH).
+        Die eigenen Felder eines Rezepts, jeweils optional (für PATCH).
+        Zutaten und Schritte haben eigene Endpunkte.
         Nur-Lese-Felder aus einer Antwort (`id`, `images`, …) dürfen mitgeschickt werden und
         werden ignoriert – ein gelesenes Rezept kann also direkt wieder gespeichert werden.
       type: object
@@ -673,6 +700,11 @@ components:
         description:
           type: [string, 'null']
           maxLength: 20000
+        status:
+          description: Freier Text, z. B. „Noch nicht gemacht“, „Oft gekocht“, „Selten“
+          type: [string, 'null']
+          minLength: 1
+          maxLength: 100
         servings:
           description: Anzahl Portionen
           type: [integer, 'null']
@@ -695,28 +727,14 @@ components:
           type: array
           maxItems: 30
           items: { type: string, minLength: 1, maxLength: 50 }
-        ingredients:
-          description: 'Zutaten in Reihenfolge. Kurzform: `"Salz"` entspricht `{ "name": "Salz" }`.'
-          type: array
-          maxItems: 200
-          items:
-            oneOf:
-              - $ref: '#/components/schemas/Ingredient'
-              - { type: string, minLength: 1, maxLength: 200 }
-        steps:
-          description: 'Arbeitsschritte in Reihenfolge. Kurzform: `"Rühren"` entspricht `{ "text": "Rühren" }`.'
-          type: array
-          maxItems: 200
-          items:
-            oneOf:
-              - $ref: '#/components/schemas/StepInput'
-              - { type: string, minLength: 1, maxLength: 10000 }
         coverImageId:
           description: ID eines Bildes **dieses** Rezepts als Titelbild. `null` = erstes Bild.
           type: [integer, 'null']
           minimum: 1
         id: { readOnly: true, description: wird ignoriert }
         totalMinutes: { readOnly: true, description: wird ignoriert }
+        ingredients: { readOnly: true, description: wird ignoriert }
+        steps: { readOnly: true, description: wird ignoriert }
         images: { readOnly: true, description: wird ignoriert }
         coverImage: { readOnly: true, description: wird ignoriert }
         createdAt: { readOnly: true, description: wird ignoriert }
@@ -740,35 +758,7 @@ components:
         originalName: { readOnly: true, description: wird ignoriert }
         createdAt: { readOnly: true, description: wird ignoriert }
 
-    Ingredient:
-      type: object
-      required: [name]
-      properties:
-        name: { type: string, minLength: 1, maxLength: 200, examples: [Mehl] }
-        amount:
-          description: Menge, Kommazahlen erlaubt
-          type: [number, 'null']
-          minimum: 0
-          examples: [200, 0.5]
-        unit: { type: [string, 'null'], maxLength: 50, examples: [g] }
-        note: { type: [string, 'null'], maxLength: 500, examples: [Type 405] }
-
-    StepInput:
-      type: object
-      required: [text]
-      properties:
-        title: { type: [string, 'null'], maxLength: 200, examples: [Teig] }
-        text: { type: string, minLength: 1, maxLength: 10000 }
-
     # ---------- Ausgabe ----------
-
-    Step:
-      type: object
-      required: [number, title, text]
-      properties:
-        number: { type: integer, minimum: 1, description: Laufende Nummer }
-        title: { type: [string, 'null'] }
-        text: { type: string }
 
     Image:
       type: object
@@ -799,13 +789,14 @@ components:
 
     RecipeSummary:
       type: object
-      required: [id, title, subtitle, description, servings, prepMinutes, workingMinutes, waitMinutes, totalMinutes,
+      required: [id, title, subtitle, description, status, servings, prepMinutes, workingMinutes, waitMinutes, totalMinutes,
                  tags, coverImage, imageCount, createdAt, updatedAt]
       properties:
         id: { type: integer }
         title: { type: string }
         subtitle: { type: [string, 'null'] }
         description: { type: [string, 'null'] }
+        status: { type: [string, 'null'] }
         servings: { type: [integer, 'null'] }
         prepMinutes: { type: [integer, 'null'] }
         workingMinutes: { type: [integer, 'null'] }
@@ -823,13 +814,14 @@ components:
 
     Recipe:
       type: object
-      required: [id, title, subtitle, description, servings, prepMinutes, workingMinutes, waitMinutes, totalMinutes,
+      required: [id, title, subtitle, description, status, servings, prepMinutes, workingMinutes, waitMinutes, totalMinutes,
                  tags, ingredients, steps, images, coverImageId, coverImage, createdAt, updatedAt]
       properties:
         id: { type: integer }
         title: { type: string }
         subtitle: { type: [string, 'null'] }
         description: { type: [string, 'null'] }
+        status: { type: [string, 'null'] }
         servings: { type: [integer, 'null'] }
         prepMinutes: { type: [integer, 'null'] }
         workingMinutes: { type: [integer, 'null'] }
@@ -842,13 +834,10 @@ components:
           items: { type: string }
         ingredients:
           type: array
-          items:
-            allOf:
-              - $ref: '#/components/schemas/Ingredient'
-            required: [name, amount, unit, note]
+          items: { $ref: '#/components/schemas/IngredientDetail' }
         steps:
           type: array
-          items: { $ref: '#/components/schemas/Step' }
+          items: { $ref: '#/components/schemas/StepDetail' }
         images:
           type: array
           items: { $ref: '#/components/schemas/Image' }
@@ -905,6 +894,17 @@ components:
         id: { type: integer, minimum: 1 }
         name: { type: string }
         description: { type: [string, 'null'] }
+
+    GoodList:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Good' }
+        total: { type: integer, description: Anzahl aller Treffer (ohne limit/offset) }
+        limit: { type: integer }
+        offset: { type: integer }
 
     GoodRef:
       description: Kurzform einer Ware innerhalb einer Zutat
@@ -1011,7 +1011,7 @@ components:
                 type: object
                 required: [field, message]
                 properties:
-                  field: { type: string, examples: ['ingredients[2].name'] }
+                  field: { type: string, examples: ['commonReplacementIds[1]'] }
                   message: { type: string }
 
   examples:
@@ -1025,12 +1025,5 @@ components:
         prepMinutes: 5
         workingMinutes: 15
         waitMinutes: 10
+        status: Oft gekocht
         tags: [Frühstück, Süß]
-        ingredients:
-          - { name: Mehl, amount: 200, unit: g, note: Type 405 }
-          - { name: Milch, amount: 300, unit: ml }
-          - { name: Eier, amount: 2 }
-          - Prise Salz
-        steps:
-          - { title: Teig, text: Alles glatt verrühren und 10 Minuten quellen lassen. }
-          - In einer heißen Pfanne mit etwas Butter von beiden Seiten ausbacken.
