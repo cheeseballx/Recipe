@@ -225,6 +225,7 @@ test('Migration v4 → aktuell: Schritte bleiben, negative Positionen erlaubt', 
       { id: 8, position: 2, title: null, text: 'Backen' },
     ]);
     db.exec("INSERT INTO steps (recipe_id, position, text) VALUES (1, -1, 'Vorbereitung')");
+    db.exec("INSERT INTO changes (time, apicall) VALUES ('2026-01-01T00:00:00Z', 'POST /api/goods')");
     fails(db, "INSERT INTO steps (recipe_id, position, text) VALUES (1, 0, 'x')", /CHECK/);
     fails(db, 'DELETE FROM recipes WHERE id = 1', /FOREIGN KEY/);
     db.close();

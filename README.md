@@ -14,9 +14,16 @@ Kopieren oder Löschen von Bilddateien von Hand. Alle Änderungen laufen über d
 
 Warum:
 
-- **Änderungslog:** Auf der API wird ein Änderungslog aufgebaut. Es kann nur festhalten, was
-  über die API passiert. Eine direkte Änderung in der Datenbank fehlt im Log – die Historie
+- **Änderungslog:** Die API schreibt jeden erfolgreichen ändernden Aufruf (`POST`, `PATCH`,
+  `DELETE`) in die Tabelle `changes`: `id`, `time` (UTC), `apicall` (z. B. `PATCH /api/recipes/3`)
+  und `who` (aus dem Header `X-User`, sonst leer). Zeilen darin lassen sich nicht ändern oder
+  löschen. Das Log kann nur festhalten, was über die API passiert. Eine direkte Änderung in der Datenbank fehlt im Log – die Historie
   wäre dann unvollständig und nicht mehr verlässlich.
+
+  ```bash
+  curl -X PATCH localhost:3002/api/recipes/3 -H 'content-type: application/json' \
+    -H 'X-User: Andy' -d '{"status":"Oft gekocht"}'
+  ```
 - **Regeln:** Manche Regeln setzt nur die API durch, z. B. lückenlose Positionen, keine
   doppelten Tags, `updatedAt` und das Aufräumen von Bilddateien. Die Datenbank prüft vieles
   selbst, aber nicht alles.
@@ -238,7 +245,7 @@ als Ware oder als Ersatz nutzt. Die Datenbank erzwingt diese Regeln selbst
 
 ### Datenbank-Updates
 
-Das Schema hat eine Versionsnummer (`PRAGMA user_version`, aktuell 5). Beim Start bringt die API
+Das Schema hat eine Versionsnummer (`PRAGMA user_version`, aktuell 6). Beim Start bringt die API
 eine ältere Datenbank automatisch auf den neuen Stand:
 
 - Aus Version 1 wandert das alte `prepMinutes` (war als Arbeitszeit gedacht) nach `workingMinutes`.
@@ -246,6 +253,7 @@ eine ältere Datenbank automatisch auf den neuen Stand:
   gleiche Namen werden zu einer Ware zusammengefasst.
 - Ab Version 5 dürfen Schritte negative Positionen haben (optionale Vorbereitungen); bestehende
   Schritte bleiben unverändert.
+- Ab Version 6 gibt es die Tabelle `changes` (Änderungslog), sie beginnt leer.
 
 Diese Migrationen sind die einzige Stelle, an der die Datenbank ohne API verändert wird.
 Vor einem Update ein Backup machen: `docker compose cp recipe-api:/app/data ./backup`.

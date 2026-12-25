@@ -29,7 +29,7 @@ export function createApp({ db, images, maxImageBytes = 10 * 1024 * 1024, corsOr
       res.set('Access-Control-Allow-Origin', corsOrigins.includes('*') ? '*' : origin);
       res.set('Vary', 'Origin');
       res.set('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
-      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      res.set('Access-Control-Allow-Headers', 'Content-Type, X-User');
       res.set('Access-Control-Expose-Headers', 'Location');
       if (req.method === 'OPTIONS') return res.status(204).end();
     }
@@ -37,6 +37,24 @@ export function createApp({ db, images, maxImageBytes = 10 * 1024 * 1024, corsOr
   });
 
   app.use(express.json({ limit: '1mb' }));
+
+  // Änderungslog: jeder erfolgreiche ändernde API-Aufruf landet in der Tabelle changes
+  const logChange = db.prepare('INSERT INTO changes (time, apicall, who) VALUES (?, ?, ?)');
+  app.use('/api', (req, res, next) => {
+    if (['POST', 'PATCH', 'DELETE'].includes(req.method)) {
+      const apicall = `${req.method} ${req.originalUrl.split('?')[0]}`;
+      const who = String(req.get('X-User') ?? '').trim().slice(0, 100) || null;
+      res.on('finish', () => {
+        if (res.statusCode >= 400) return;
+        try {
+          logChange.run(new Date().toISOString(), apicall, who);
+        } catch (err) {
+          console.error('Änderungslog fehlgeschlagen:', apicall, err);
+        }
+      });
+    }
+    next();
+  });
 
   app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
   app.get('/api/openapi.yaml', (req, res) => res.type('application/yaml; charset=utf-8').send(openapi.yaml));

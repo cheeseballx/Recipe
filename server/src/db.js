@@ -3,10 +3,10 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 /** Aktuelle Schema-Version (steht in PRAGMA user_version). */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 /*
- * Schema v5
+ * Schema v6
  *
  * - Keine automatischen Löschketten (kein ON DELETE CASCADE / SET NULL).
  *   Alle Fremdschlüssel sind RESTRICT: Eine Zeile lässt sich erst löschen,
@@ -15,6 +15,7 @@ export const SCHEMA_VERSION = 5;
  * - Positionen sind je Rezept eindeutig und >= 1 – außer bei Schritten (siehe STEPS).
  * - Wertebereiche werden per CHECK von der Datenbank selbst geprüft.
  * - Zutaten verweisen auf Waren (goods) statt einen eigenen Namen zu speichern.
+ * - changes ist das Änderungslog der API (siehe CHANGES).
  */
 const GOODS = `
 CREATE TABLE goods (
@@ -71,6 +72,21 @@ CREATE TABLE steps (
 );
 `;
 
+const CHANGES = `
+-- Änderungslog: eine Zeile je erfolgreichem ändernden API-Aufruf (POST, PATCH, DELETE).
+-- Wird nur von der API geschrieben; Zeilen können nicht geändert oder gelöscht werden.
+CREATE TABLE changes (
+  id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  time    TEXT    NOT NULL,                                -- Zeitpunkt (ISO 8601, UTC)
+  apicall TEXT    NOT NULL CHECK (length(trim(apicall)) > 0), -- z. B. "PATCH /api/recipes/3"
+  who     TEXT                                             -- wer (Header X-User), leer = unbekannt
+);
+CREATE TRIGGER changes_no_update BEFORE UPDATE ON changes
+BEGIN SELECT RAISE(ABORT, 'changes ist nur anfügbar'); END;
+CREATE TRIGGER changes_no_delete BEFORE DELETE ON changes
+BEGIN SELECT RAISE(ABORT, 'changes ist nur anfügbar'); END;
+`;
+
 const SCHEMA = GOODS + `
 CREATE TABLE recipes (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -118,7 +134,7 @@ CREATE TABLE images (
   UNIQUE (recipe_id, position),
   UNIQUE (recipe_id, id)
 );
-`;
+` + CHANGES;
 
 /** Groß-/Kleinschreibung für die Suche angleichen (auch Umlaute). */
 export const fold = (value) => (value == null ? null : String(value).toLocaleLowerCase('de'));
@@ -157,7 +173,8 @@ export function migrate(db) {
       migrateV1(db); // baut alle Tabellen direkt im aktuellen SCHEMA neu
     } else {
       if (version < 4) migrateV2V3toV4(db);
-      migrateV4toV5(db);
+      if (version < 5) migrateV4toV5(db);
+      db.exec(CHANGES); // v5 → v6
     }
     const problems = db.prepare('PRAGMA foreign_key_check').all();
     if (problems.length) throw new Error(`Fremdschlüssel verletzt nach Migration: ${JSON.stringify(problems)}`);

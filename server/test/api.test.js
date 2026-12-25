@@ -10,13 +10,13 @@ import { createApp } from '../src/app.js';
 // 1x1 PNG
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
-let server, base, tmp;
+let server, base, tmp, db;
 
 before(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'recipe-test-'));
   const images = new ImageStore(path.join(tmp, 'uploads'));
   await images.init();
-  const app = createApp({ db: openDatabase(':memory:'), images, maxImageBytes: 1024 * 1024, corsOrigins: ['http://localhost:5173'] });
+  const app = createApp({ db: (db = openDatabase(":memory:")), images, maxImageBytes: 1024 * 1024, corsOrigins: ['http://localhost:5173'] });
   server = app.listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}`;
@@ -402,4 +402,27 @@ test('CORS und OpenAPI', async () => {
   assert.equal(yamlRes.status, 200);
   assert.match(yamlRes.headers.get('content-type'), /^application\/yaml/);
   assert.match(await yamlRes.text(), /^openapi: 3\.1\.0/);
+});
+
+test('Änderungslog: erfolgreiche ändernde Aufrufe landen in changes', async () => {
+  const before = db.prepare('SELECT MAX(id) AS id FROM changes').get().id ?? 0;
+  const res = await fetch(`${base}/api/goods`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'X-User': 'Andy' }, body: JSON.stringify({ name: 'Logtest' }),
+  });
+  assert.equal(res.status, 201);
+  const good = await res.json();
+  await api('PATCH', `/api/goods/${good.id}?x=1`, { description: 'neu' });
+  await api('GET', '/api/goods');
+  await api('POST', '/api/goods', { name: 'Logtest' }); // 409 → kein Eintrag
+  await api('DELETE', `/api/goods/${good.id}`);
+  await new Promise((r) => setTimeout(r, 20));
+  const rows = db.prepare('SELECT time, apicall, who FROM changes WHERE id > ? ORDER BY id').all(before);
+  assert.deepEqual(rows.map((r) => [r.apicall, r.who]), [
+    ['POST /api/goods', 'Andy'],
+    [`PATCH /api/goods/${good.id}`, null],
+    [`DELETE /api/goods/${good.id}`, null],
+  ]);
+  assert.match(rows[0].time, /^\d{4}-\d\d-\d\dT/);
+  assert.throws(() => db.exec('DELETE FROM changes'), /nur anfügbar/);
+  assert.throws(() => db.exec("UPDATE changes SET who = 'x'"), /nur anfügbar/);
 });
