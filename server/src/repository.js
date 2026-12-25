@@ -334,15 +334,22 @@ export class RecipeRepository {
     return { items, total, limit, offset };
   }
 
-  /** Änderungslog, neueste zuerst; who filtert exakt (Groß-/Kleinschreibung egal). */
-  listChanges({ who, limit = 100, offset = 0 } = {}) {
-    const where = who ? 'WHERE fold(who) = :who' : '';
-    const params = who ? { who: fold(who) } : {};
-    const total = this.db.prepare(`SELECT COUNT(*) AS n FROM changes ${where}`).get(params).n;
+  /**
+   * Änderungslog, neueste zuerst. who filtert exakt (Groß-/Kleinschreibung egal), recipe nach Rezept.
+   * recipeTitle ist der aktuelle Titel – null, wenn das Rezept inzwischen gelöscht ist.
+   */
+  listChanges({ who, recipe, limit = 100, offset = 0 } = {}) {
+    const conds = [];
+    const params = {};
+    if (who) { conds.push('fold(c.who) = :who'); params.who = fold(who); }
+    if (recipe) { conds.push('c.ref_recipe = :recipe'); params.recipe = recipe; }
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+    const total = this.db.prepare(`SELECT COUNT(*) AS n FROM changes c ${where}`).get(params).n;
     const items = this.db
-      .prepare(`SELECT id, time, apicall, who FROM changes ${where} ORDER BY id DESC LIMIT :limit OFFSET :offset`)
+      .prepare(`SELECT c.*, r.title AS recipe_title FROM changes c LEFT JOIN recipes r ON r.id = c.ref_recipe
+                ${where} ORDER BY c.id DESC LIMIT :limit OFFSET :offset`)
       .all({ ...params, limit, offset })
-      .map((r) => ({ id: r.id, time: r.time, apicall: r.apicall, who: r.who }));
+      .map((r) => ({ id: r.id, time: r.time, apicall: r.apicall, who: r.who, refRecipe: r.ref_recipe, recipeTitle: r.recipe_title }));
     return { items, total, limit, offset };
   }
 

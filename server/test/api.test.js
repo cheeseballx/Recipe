@@ -415,20 +415,42 @@ test('Änderungslog: erfolgreiche ändernde Aufrufe landen in changes', async ()
   await api('GET', '/api/goods');
   await api('POST', '/api/goods', { name: 'Logtest' }); // 409 → kein Eintrag
   await api('DELETE', `/api/goods/${good.id}`);
-  await new Promise((r) => setTimeout(r, 20));
-  const rows = db.prepare('SELECT time, apicall, who FROM changes WHERE id > ? ORDER BY id').all(before);
-  assert.deepEqual(rows.map((r) => [r.apicall, r.who]), [
-    ['POST /api/goods', 'Andy'],
-    [`PATCH /api/goods/${good.id}`, null],
-    [`DELETE /api/goods/${good.id}`, null],
+  const { body: r } = await api('POST', '/api/recipes', { title: 'Log-Rezept' });
+  const { body: s } = await api('POST', `/api/recipes/${r.id}/steps`, { text: 'Rühren.' });
+  await api('PATCH', `/api/recipes/${r.id}/steps/${s.id}`, { text: 'Kräftig rühren.' });
+  await new Promise((done) => setTimeout(done, 20));
+
+  const rows = db.prepare('SELECT time, apicall, who, ref_recipe FROM changes WHERE id > ? ORDER BY id').all(before);
+  assert.deepEqual(rows.map((x) => [x.apicall, x.who, x.ref_recipe]), [
+    ['POST /api/goods', 'Andy', null],
+    [`PATCH /api/goods/${good.id}`, null, null],
+    [`DELETE /api/goods/${good.id}`, null, null],
+    ['POST /api/recipes', null, r.id], // Rezept-ID aus dem Location-Header
+    [`POST /api/recipes/${r.id}/steps`, null, r.id],
+    [`PATCH /api/recipes/${r.id}/steps/${s.id}`, null, r.id],
   ]);
   assert.match(rows[0].time, /^\d{4}-\d\d-\d\dT/);
+
   const log = await api('GET', '/api/changes?limit=3');
   assert.equal(log.status, 200);
-  assert.deepEqual(log.body.items.map((c) => c.apicall), rows.map((r) => r.apicall).reverse(), 'neueste zuerst');
+  assert.deepEqual(log.body.items.map((c) => c.apicall), rows.slice(-3).map((x) => x.apicall).reverse(), 'neueste zuerst');
+  assert.equal(log.body.items[0].refRecipe, r.id);
+  assert.equal(log.body.items[0].recipeTitle, 'Log-Rezept');
   const andy = await api('GET', '/api/changes?who=andy');
   assert.deepEqual(andy.body.items.map((c) => c.apicall), ['POST /api/goods']);
-  assert.equal(andy.body.total, 1);
+  assert.equal(andy.body.items[0].recipeTitle, null);
+  const forRecipe = await api('GET', `/api/changes?recipe=${r.id}`);
+  assert.equal(forRecipe.body.total, 3);
+  assert.equal((await api('GET', '/api/changes?recipe=abc')).status, 400);
+
+  // Rezept löschen: Log-Einträge bleiben, Titel ist dann null
+  await api('DELETE', `/api/recipes/${r.id}/steps/${s.id}`);
+  assert.equal((await api('DELETE', `/api/recipes/${r.id}`)).status, 204);
+  await new Promise((done) => setTimeout(done, 20));
+  const after = await api('GET', `/api/changes?recipe=${r.id}`);
+  assert.equal(after.body.total, 5);
+  assert.deepEqual([...new Set(after.body.items.map((c) => c.recipeTitle))], [null]);
+
   assert.throws(() => db.exec('DELETE FROM changes'), /nur anfügbar/);
   assert.throws(() => db.exec("UPDATE changes SET who = 'x'"), /nur anfügbar/);
 });

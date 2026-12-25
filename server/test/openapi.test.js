@@ -226,6 +226,7 @@ test('Antworten der API entsprechen openapi.yaml', async () => {
   await call('get', '/api/tags', '/api/tags');
   await call('get', '/api/changes?limit=5', '/api/changes');
   await call('get', '/api/changes?who=claude', '/api/changes');
+  await call('get', '/api/changes?recipe=1', '/api/changes');
   await call('get', '/api/changes?limit=0', '/api/changes');
   await call('get', '/api/health', '/api/health');
 

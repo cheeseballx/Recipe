@@ -597,6 +597,10 @@ paths:
           in: query
           description: Nur Einträge dieser Person (Groß-/Kleinschreibung egal)
           schema: { type: string, examples: [Claude] }
+        - name: recipe
+          in: query
+          description: Nur Einträge zu diesem Rezept (ID)
+          schema: { type: integer, minimum: 1 }
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
@@ -962,12 +966,18 @@ components:
 
     Change:
       type: object
-      required: [id, time, apicall, who]
+      required: [id, time, apicall, who, refRecipe, recipeTitle]
       properties:
         id: { type: integer, minimum: 1 }
         time: { type: string, format: date-time, description: Zeitpunkt (UTC) }
         apicall: { type: string, examples: ['PATCH /api/recipes/3'] }
         who: { type: [string, 'null'], description: 'Aus dem Header X-User, `null` = unbekannt' }
+        refRecipe:
+          type: [integer, 'null']
+          description: An welchem Rezept gearbeitet wurde (`null` z. B. bei Waren)
+        recipeTitle:
+          type: [string, 'null']
+          description: Aktueller Titel des Rezepts; `null`, wenn es keins gibt oder es inzwischen gelöscht ist
 
     ChangeList:
       type: object

@@ -12,6 +12,7 @@ const fixture = (name) => fs.readFileSync(path.join(import.meta.dirname, 'fixtur
 const V1_SCHEMA = fixture('schema-v1.sql');
 const V3_SCHEMA = fixture('schema-v3.sql');
 const V4_SCHEMA = fixture('schema-v4.sql');
+const V6_SCHEMA = fixture('schema-v6.sql');
 const NOW = '2026-01-01T00:00:00.000Z';
 
 function fails(db, sql, pattern) {
@@ -228,6 +229,38 @@ test('Migration v4 → aktuell: Schritte bleiben, negative Positionen erlaubt', 
     db.exec("INSERT INTO changes (time, apicall) VALUES ('2026-01-01T00:00:00Z', 'POST /api/goods')");
     fails(db, "INSERT INTO steps (recipe_id, position, text) VALUES (1, 0, 'x')", /CHECK/);
     fails(db, 'DELETE FROM recipes WHERE id = 1', /FOREIGN KEY/);
+    db.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Migration v6 → aktuell: changes bekommt ref_recipe aus dem Pfad', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recipe-mig-'));
+  const file = path.join(dir, 'recipes.db');
+  try {
+    const old = new DatabaseSync(file);
+    old.exec(V6_SCHEMA);
+    old.exec(`
+      PRAGMA user_version = 6;
+      INSERT INTO changes (time, apicall, who) VALUES
+        ('${NOW}', 'POST /api/recipes', 'Andy'),
+        ('${NOW}', 'PATCH /api/recipes/3', NULL),
+        ('${NOW}', 'POST /api/recipes/12/steps', NULL),
+        ('${NOW}', 'POST /api/goods', NULL);
+    `);
+    old.close();
+
+    const db = openDatabase(file);
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+    assert.deepEqual(db.prepare('SELECT apicall, who, ref_recipe FROM changes ORDER BY id').all().map((x) => ({ ...x })), [
+      { apicall: 'POST /api/recipes', who: 'Andy', ref_recipe: null },
+      { apicall: 'PATCH /api/recipes/3', who: null, ref_recipe: 3 },
+      { apicall: 'POST /api/recipes/12/steps', who: null, ref_recipe: 12 },
+      { apicall: 'POST /api/goods', who: null, ref_recipe: null },
+    ]);
+    fails(db, 'DELETE FROM changes', /nur anfügbar/);
+    fails(db, 'UPDATE changes SET ref_recipe = 1', /nur anfügbar/);
     db.close();
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

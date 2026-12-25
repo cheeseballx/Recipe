@@ -3,10 +3,10 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 /** Aktuelle Schema-Version (steht in PRAGMA user_version). */
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 /*
- * Schema v6
+ * Schema v7
  *
  * - Keine automatischen Löschketten (kein ON DELETE CASCADE / SET NULL).
  *   Alle Fremdschlüssel sind RESTRICT: Eine Zeile lässt sich erst löschen,
@@ -72,6 +72,13 @@ CREATE TABLE steps (
 );
 `;
 
+const CHANGES_TRIGGERS = `
+CREATE TRIGGER changes_no_update BEFORE UPDATE ON changes
+BEGIN SELECT RAISE(ABORT, 'changes ist nur anfügbar'); END;
+CREATE TRIGGER changes_no_delete BEFORE DELETE ON changes
+BEGIN SELECT RAISE(ABORT, 'changes ist nur anfügbar'); END;
+`;
+
 const CHANGES = `
 -- Änderungslog: eine Zeile je erfolgreichem ändernden API-Aufruf (POST, PATCH, DELETE).
 -- Wird nur von der API geschrieben; Zeilen können nicht geändert oder gelöscht werden.
@@ -79,13 +86,15 @@ CREATE TABLE changes (
   id      INTEGER PRIMARY KEY AUTOINCREMENT,
   time    TEXT    NOT NULL,                                -- Zeitpunkt (ISO 8601, UTC)
   apicall TEXT    NOT NULL CHECK (length(trim(apicall)) > 0), -- z. B. "PATCH /api/recipes/3"
-  who     TEXT                                             -- wer (Header X-User), leer = unbekannt
+  who     TEXT,                                            -- wer (Header X-User), leer = unbekannt
+  -- An welchem Rezept gearbeitet wurde (leer z. B. bei Waren). Bewusst OHNE Fremdschlüssel:
+  -- Der Eintrag bleibt stehen, auch wenn das Rezept später gelöscht wird.
+  ref_recipe INTEGER
 );
-CREATE TRIGGER changes_no_update BEFORE UPDATE ON changes
-BEGIN SELECT RAISE(ABORT, 'changes ist nur anfügbar'); END;
-CREATE TRIGGER changes_no_delete BEFORE DELETE ON changes
-BEGIN SELECT RAISE(ABORT, 'changes ist nur anfügbar'); END;
+CREATE INDEX idx_changes_recipe ON changes (ref_recipe);
+` + CHANGES_TRIGGERS + `
 `;
+
 
 const SCHEMA = GOODS + `
 CREATE TABLE recipes (
@@ -174,7 +183,8 @@ export function migrate(db) {
     } else {
       if (version < 4) migrateV2V3toV4(db);
       if (version < 5) migrateV4toV5(db);
-      db.exec(CHANGES); // v5 → v6
+      if (version < 6) db.exec(CHANGES); // v5 → v6 (gleich mit ref_recipe)
+      else if (version < 7) migrateV6toV7(db);
     }
     const problems = db.prepare('PRAGMA foreign_key_check').all();
     if (problems.length) throw new Error(`Fremdschlüssel verletzt nach Migration: ${JSON.stringify(problems)}`);
@@ -226,6 +236,31 @@ function migrateV2V3toV4(db) {
   db.exec('ALTER TABLE ingredients RENAME TO old_ingredients;');
   db.exec(GOODS + INGREDIENTS);
   copyIngredients(db, hasReplacements);
+}
+
+/**
+ * v6 → v7: changes bekommt ref_recipe. Bestehende Einträge werden aus dem Pfad befüllt
+ * (/api/recipes/<id>…); dafür werden die Nur-Anfügen-Trigger kurz entfernt.
+ */
+function migrateV6toV7(db) {
+  db.exec(`
+    DROP TRIGGER changes_no_update;
+    DROP TRIGGER changes_no_delete;
+    ALTER TABLE changes ADD COLUMN ref_recipe INTEGER;
+    CREATE INDEX idx_changes_recipe ON changes (ref_recipe);
+  `);
+  const upd = db.prepare('UPDATE changes SET ref_recipe = ? WHERE id = ?');
+  for (const row of db.prepare('SELECT id, apicall FROM changes').all()) {
+    const id = recipeIdFromPath(row.apicall.split(' ')[1] ?? '');
+    if (id) upd.run(id, row.id);
+  }
+  db.exec(CHANGES_TRIGGERS);
+}
+
+/** "/api/recipes/3/steps/9" → 3, sonst null */
+export function recipeIdFromPath(path) {
+  const m = /^\/api\/recipes\/(\d+)(?:\/|$)/.exec(path);
+  return m ? Number(m[1]) : null;
 }
 
 /** v4 → v5: Schritte dürfen negative Positionen haben (optionale Vorbereitungen). */

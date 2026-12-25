@@ -41,10 +41,11 @@ export function ChangesPage() {
     items.length === 0 && !loading && h('p', { className: 'muted' }, 'Keine Einträge.'),
     items.length > 0 && h('div', { className: 'table-wrap' },
       h('table', { className: 'log' },
-        h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, 'Zeit'), h('th', null, 'Aufruf'), h('th', null, 'Wer'))),
+        h('thead', null, h('tr', null, h('th', null, '#'), h('th', null, 'Zeit'), h('th', null, 'Rezept'), h('th', null, 'Aufruf'), h('th', null, 'Wer'))),
         h('tbody', null, items.map((c) => h('tr', { key: c.id },
           h('td', { className: 'muted' }, c.id),
           h('td', { className: 'nowrap' }, fmt.format(new Date(c.time))),
+          h('td', null, h(Recipe, { change: c })),
           h('td', null, h(Call, { apicall: c.apicall })),
           h('td', null, c.who ?? h('span', { className: 'muted' }, '–'))))))),
     loading && h(Loading),
@@ -52,13 +53,20 @@ export function ChangesPage() {
       h('button', { type: 'button', onClick: () => load(items.length) }, 'Mehr laden')));
 }
 
-// "PATCH /api/recipes/3/steps/9" → Art der Änderung + Pfad, Rezepte verlinkt
+// Rezept-ID und aktueller Name; gelöschte Rezepte ohne Link
+function Recipe({ change: c }) {
+  if (c.refRecipe == null) return h('span', { className: 'muted' }, '–');
+  const id = h('span', { className: 'muted' }, `#${c.refRecipe} `);
+  return c.recipeTitle != null
+    ? h('span', null, id, h('a', { href: link(`/rezept/${c.refRecipe}`) }, c.recipeTitle))
+    : h('span', null, id, h('em', { className: 'muted' }, 'gelöscht'));
+}
+
+// "PATCH /api/recipes/3/steps/9" → Art der Änderung + Pfad
 function Call({ apicall }) {
   const [method, path = ''] = apicall.split(' ');
-  const recipe = path.match(/^\/api\/recipes\/(\d+)/);
-  const deleted = method === 'DELETE' && /^\/api\/recipes\/\d+$/.test(path);
   return h('span', { className: 'call' },
     h('span', { className: `chip method ${method.toLowerCase()}` }, METHOD[method] ?? method),
     ' ',
-    recipe && !deleted ? h('a', { href: link(`/rezept/${recipe[1]}`) }, h('code', null, path)) : h('code', null, path));
+    h('code', null, path));
 }
