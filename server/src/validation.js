@@ -46,38 +46,12 @@ function list(errors, field, value, max, mapItem) {
   return value.slice(0, max).map((item, i) => mapItem(item, `${field}[${i}]`));
 }
 
-function ingredient(errors, item, field) {
-  // Kurzform: "Salz" statt { name: "Salz" }
-  if (typeof item === 'string') item = { name: item };
-  if (!isPlainObject(item)) {
-    errors.push({ field, message: 'muss ein Objekt sein' });
-    return null;
-  }
-  return {
-    name: text(errors, `${field}.name`, item.name, { required: true, max: 200 }),
-    amount: number(errors, `${field}.amount`, item.amount),
-    unit: text(errors, `${field}.unit`, item.unit, { max: 50 }),
-    note: text(errors, `${field}.note`, item.note, { max: 500 }),
-  };
-}
-
-function step(errors, item, field) {
-  if (typeof item === 'string') item = { text: item };
-  if (!isPlainObject(item)) {
-    errors.push({ field, message: 'muss ein Objekt sein' });
-    return null;
-  }
-  return {
-    title: text(errors, `${field}.title`, item.title, { max: 200 }),
-    text: text(errors, `${field}.text`, item.text, { required: true, max: 10_000 }),
-  };
-}
-
 const RECIPE_FIELDS = [
-  'title', 'subtitle', 'description', 'servings', 'prepMinutes', 'workingMinutes', 'waitMinutes',
-  'tags', 'ingredients', 'steps', 'coverImageId',
+  'title', 'subtitle', 'description', 'status', 'servings', 'prepMinutes', 'workingMinutes', 'waitMinutes',
+  'tags', 'coverImageId',
 ];
-const READ_ONLY_FIELDS = ['id', 'images', 'coverImage', 'createdAt', 'updatedAt', 'totalMinutes'];
+// Felder aus einer Antwort: werden angenommen und ignoriert (Zutaten/Schritte haben eigene Endpunkte)
+const READ_ONLY_FIELDS = ['id', 'ingredients', 'steps', 'images', 'coverImage', 'createdAt', 'updatedAt', 'totalMinutes'];
 
 /**
  * Prüft und normalisiert einen Rezept-Body.
@@ -96,6 +70,7 @@ export function parseRecipeInput(body, { partial = false } = {}) {
   if (has('title')) out.title = text(errors, 'title', body.title, { required: true, max: 200 });
   if (has('subtitle')) out.subtitle = text(errors, 'subtitle', body.subtitle, { max: 300 });
   if (has('description')) out.description = text(errors, 'description', body.description, { max: 20_000 });
+  if (has('status')) out.status = text(errors, 'status', body.status, { max: 100 });
   if (has('servings')) out.servings = integer(errors, 'servings', body.servings, { min: 1, max: 1000 });
   if (has('prepMinutes')) out.prepMinutes = integer(errors, 'prepMinutes', body.prepMinutes);
   if (has('workingMinutes')) out.workingMinutes = integer(errors, 'workingMinutes', body.workingMinutes);
@@ -108,11 +83,80 @@ export function parseRecipeInput(body, { partial = false } = {}) {
     const seen = new Set();
     out.tags = tags.filter((t) => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
   }
-  if (has('ingredients')) out.ingredients = list(errors, 'ingredients', body.ingredients, 200, (i, f) => ingredient(errors, i, f));
-  if (has('steps')) out.steps = list(errors, 'steps', body.steps, 200, (s, f) => step(errors, s, f));
 
   if (errors.length) throw badRequest('Ungültige Eingabe', errors);
   return out;
+}
+
+/** Gemeinsamer Rahmen: Objekt prüfen, unbekannte Felder melden, Fehler sammeln. */
+function parseObject(body, allowed, fn) {
+  if (!isPlainObject(body)) throw badRequest('Request-Body muss ein JSON-Objekt sein');
+  const errors = [];
+  for (const k of Object.keys(body)) if (!allowed.includes(k)) errors.push({ field: k, message: 'unbekanntes Feld' });
+  const out = fn(errors);
+  if (errors.length) throw badRequest('Ungültige Eingabe', errors);
+  return out;
+}
+
+const MAX_ID = Number.MAX_SAFE_INTEGER;
+
+/** Zutat für POST (partial = false, goodId Pflicht) oder PATCH (partial = true). */
+export function parseIngredientInput(body, { partial = false } = {}) {
+  const fields = ['goodId', 'amount', 'unit', 'note', 'commonReplacementIds', 'position'];
+  return parseObject(body, fields, (errors) => {
+    const has = (k) => Object.hasOwn(body, k);
+    const out = {};
+    if (!partial || has('goodId')) {
+      out.goodId = integer(errors, 'goodId', body.goodId, { min: 1, max: MAX_ID });
+      if (out.goodId == null && !errors.some((e) => e.field === 'goodId')) errors.push({ field: 'goodId', message: 'ist ein Pflichtfeld' });
+    }
+    if (has('amount')) out.amount = number(errors, 'amount', body.amount);
+    if (has('unit')) out.unit = text(errors, 'unit', body.unit, { max: 50 });
+    if (has('note')) out.note = text(errors, 'note', body.note, { max: 500 });
+    if (has('commonReplacementIds')) {
+      const ids = list(errors, 'commonReplacementIds', body.commonReplacementIds, 4,
+        (v, f) => (v == null ? (errors.push({ field: f, message: 'muss eine Waren-ID sein' }), null)
+          : integer(errors, f, v, { min: 1, max: MAX_ID })));
+      ids.forEach((v, i) => {
+        if (v != null && ids.indexOf(v) !== i) errors.push({ field: `commonReplacementIds[${i}]`, message: 'kommt doppelt vor' });
+      });
+      out.commonReplacementIds = ids;
+    }
+    if (has('position')) out.position = integer(errors, 'position', body.position, { min: 1, max: 10_000 }) ?? undefined;
+    return out;
+  });
+}
+
+/** Schritt für POST (text Pflicht) oder PATCH. */
+export function parseStepInput(body, { partial = false } = {}) {
+  return parseObject(body, ['title', 'text', 'position'], (errors) => {
+    const has = (k) => Object.hasOwn(body, k);
+    const out = {};
+    if (has('title')) out.title = text(errors, 'title', body.title, { max: 200 });
+    if (!partial || has('text')) out.text = text(errors, 'text', body.text, { required: true, max: 10_000 });
+    if (has('position')) out.position = integer(errors, 'position', body.position, { min: 1, max: 10_000 }) ?? undefined;
+    return out;
+  });
+}
+
+/** Ware für POST (name Pflicht) oder PATCH. */
+export function parseGoodInput(body, { partial = false } = {}) {
+  return parseObject(body, ['name', 'description'], (errors) => {
+    const has = (k) => Object.hasOwn(body, k);
+    const out = {};
+    if (!partial || has('name')) out.name = text(errors, 'name', body.name, { required: true, max: 200 });
+    if (has('description')) out.description = text(errors, 'description', body.description, { max: 2000 });
+    return out;
+  });
+}
+
+/** limit/offset aus der Query (mit Grenzen) */
+export function parsePaging(query, { defaultLimit, maxLimit }) {
+  const limit = query.limit === undefined ? defaultLimit : Number(query.limit);
+  const offset = query.offset === undefined ? 0 : Number(query.offset);
+  if (!Number.isInteger(limit) || limit < 1 || limit > maxLimit) throw badRequest(`limit muss zwischen 1 und ${maxLimit} liegen`);
+  if (!Number.isInteger(offset) || offset < 0) throw badRequest('offset muss >= 0 sein');
+  return { limit, offset };
 }
 
 export function parseImageInput(body, { partial = true } = {}) {

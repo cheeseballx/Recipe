@@ -7,7 +7,7 @@ const SORTS = {
   newest: 'r.created_at DESC, r.id DESC',
   oldest: 'r.created_at ASC, r.id ASC',
   updated: 'r.updated_at DESC, r.id DESC',
-  title: 'r.title COLLATE NOCASE ASC, r.id ASC',
+  title: 'sort_key(r.title) ASC, r.id ASC',
 };
 export const SORT_KEYS = Object.keys(SORTS);
 
@@ -24,6 +24,12 @@ function imageDto(row) {
   };
 }
 
+const stepDto = (row) => ({ id: row.id, position: row.position, title: row.title, text: row.text });
+const goodDto = (row) => ({ id: row.id, name: row.name, description: row.description });
+
+/** Spalten der bis zu 4 Ersatz-Waren einer Zutat, in Reihenfolge */
+const REPLACEMENT_COLS = [1, 2, 3, 4].map((n) => `ref_common_replacement_${n}`);
+
 export class RecipeRepository {
   /** @param {import('node:sqlite').DatabaseSync} db */
   constructor(db) {
@@ -39,7 +45,8 @@ export class RecipeRepository {
       // fold() = Unicode-fähiges lowercase (siehe db.js), damit "äpfel" auch "Äpfel" findet
       const has = (col) => `instr(fold(${col}), :q) > 0`;
       where.push(`(${has('r.title')} OR ${has('r.subtitle')} OR ${has('r.description')}
-        OR EXISTS (SELECT 1 FROM ingredients i WHERE i.recipe_id = r.id AND ${has('i.name')})
+        OR EXISTS (SELECT 1 FROM ingredients i JOIN goods g ON g.id = i.ref_good
+                   WHERE i.recipe_id = r.id AND ${has('g.name')})
         OR EXISTS (SELECT 1 FROM tags t WHERE t.recipe_id = r.id AND ${has('t.name')}))`);
       params.q = fold(q);
     }
@@ -64,13 +71,13 @@ export class RecipeRepository {
     return {
       ...this.#base(row, images),
       ingredients: this.db
-        .prepare('SELECT name, amount, unit, note FROM ingredients WHERE recipe_id = ? ORDER BY position')
+        .prepare('SELECT * FROM ingredients WHERE recipe_id = ? ORDER BY position')
         .all(id)
-        .map((i) => ({ ...i })),
+        .map((row) => this.#ingredientDto(row)),
       steps: this.db
-        .prepare('SELECT position, title, text FROM steps WHERE recipe_id = ? ORDER BY position')
+        .prepare('SELECT * FROM steps WHERE recipe_id = ? ORDER BY position')
         .all(id)
-        .map((s) => ({ number: s.position, title: s.title, text: s.text })),
+        .map(stepDto),
       images,
     };
   }
@@ -92,23 +99,23 @@ export class RecipeRepository {
     return transaction(this.db, () => {
       const ts = now();
       const { lastInsertRowid } = this.db
-        .prepare(`INSERT INTO recipes (title, subtitle, description, servings, prep_minutes, working_minutes, wait_minutes,
-                                       created_at, updated_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(input.title, input.subtitle ?? null, input.description ?? null, input.servings ?? null,
+        .prepare(`INSERT INTO recipes (title, subtitle, description, status, servings, prep_minutes, working_minutes,
+                                       wait_minutes, created_at, updated_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(input.title, input.subtitle ?? null, input.description ?? null, input.status ?? null, input.servings ?? null,
           input.prepMinutes ?? null, input.workingMinutes ?? null, input.waitMinutes ?? null, ts, ts);
       const id = Number(lastInsertRowid);
       if (input.coverImageId != null) this.#assertImageOfRecipe(id, input.coverImageId);
-      this.#replaceChildren(id, input);
+      this.#replaceTags(id, input);
       return id;
     });
   }
 
-  /** Aktualisiert nur die übergebenen Felder. Listen (tags/ingredients/steps) werden komplett ersetzt. */
+  /** Aktualisiert nur die übergebenen Felder. tags wird komplett ersetzt. */
   update(id, input) {
     return transaction(this.db, () => {
       const columns = {
-        title: 'title', subtitle: 'subtitle', description: 'description', servings: 'servings',
+        title: 'title', subtitle: 'subtitle', description: 'description', status: 'status', servings: 'servings',
         prepMinutes: 'prep_minutes', workingMinutes: 'working_minutes', waitMinutes: 'wait_minutes', coverImageId: 'cover_image_id',
       };
       if (input.coverImageId != null) this.#assertImageOfRecipe(id, input.coverImageId);
@@ -124,11 +131,10 @@ export class RecipeRepository {
       sets.push('updated_at = ?');
       values.push(now());
       this.db.prepare(`UPDATE recipes SET ${sets.join(', ')} WHERE id = ?`).run(...values, id);
-      this.#replaceChildren(id, input);
+      this.#replaceTags(id, input);
     });
   }
 
-  /** Löscht das Rezept und gibt die Dateinamen der zugehörigen Bilder zurück. */
   /** Was verweist noch auf das Rezept? Leere Liste = darf gelöscht werden. */
   references(id) {
     const count = (table) => this.db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE recipe_id = ?`).get(id).n;
@@ -217,7 +223,195 @@ export class RecipeRepository {
     });
   }
 
+  // ---------- Zutaten ----------
+
+  getIngredient(recipeId, ingredientId) {
+    const row = this.db.prepare('SELECT * FROM ingredients WHERE id = ? AND recipe_id = ?').get(ingredientId, recipeId);
+    return row ? this.#ingredientDto(row) : null;
+  }
+
+  createIngredient(recipeId, input) {
+    return transaction(this.db, () => {
+      this.#assertGoods(input.goodId, input.commonReplacementIds ?? []);
+      const reps = this.#replacementValues(input.commonReplacementIds ?? []);
+      const { lastInsertRowid } = this.db
+        .prepare(`INSERT INTO ingredients (recipe_id, position, ref_good, amount, unit, note, ${REPLACEMENT_COLS.join(', ')})
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(recipeId, this.#nextPosition('ingredients', recipeId), input.goodId,
+          input.amount ?? null, input.unit ?? null, input.note ?? null, ...reps);
+      const id = Number(lastInsertRowid);
+      this.#place('ingredients', recipeId, id, input.position);
+      this.#touch(recipeId);
+      return id;
+    });
+  }
+
+  updateIngredient(recipeId, ingredientId, input) {
+    transaction(this.db, () => {
+      const row = this.db.prepare('SELECT * FROM ingredients WHERE id = ?').get(ingredientId);
+      const goodId = input.goodId ?? row.ref_good;
+      const replacementIds = input.commonReplacementIds ?? REPLACEMENT_COLS.map((c) => row[c]).filter((v) => v != null);
+      this.#assertGoods(goodId, replacementIds);
+
+      const sets = ['ref_good = ?', ...REPLACEMENT_COLS.map((c) => `${c} = ?`)];
+      const values = [goodId, ...this.#replacementValues(replacementIds)];
+      for (const key of ['amount', 'unit', 'note']) {
+        if (Object.hasOwn(input, key)) {
+          sets.push(`${key} = ?`);
+          values.push(input[key] ?? null);
+        }
+      }
+      this.db.prepare(`UPDATE ingredients SET ${sets.join(', ')} WHERE id = ?`).run(...values, ingredientId);
+      if (input.position != null) this.#place('ingredients', recipeId, ingredientId, input.position);
+      this.#touch(recipeId);
+    });
+  }
+
+  /** Gibt false zurück, wenn es die Zutat (an diesem Rezept) nicht gibt. */
+  deleteIngredient(recipeId, ingredientId) {
+    return this.#deleteChild('ingredients', recipeId, ingredientId);
+  }
+
+  // ---------- Schritte ----------
+
+  getStep(recipeId, stepId) {
+    const row = this.db.prepare('SELECT * FROM steps WHERE id = ? AND recipe_id = ?').get(stepId, recipeId);
+    return row ? stepDto(row) : null;
+  }
+
+  createStep(recipeId, input) {
+    return transaction(this.db, () => {
+      const { lastInsertRowid } = this.db
+        .prepare('INSERT INTO steps (recipe_id, position, title, text) VALUES (?, ?, ?, ?)')
+        .run(recipeId, this.#nextPosition('steps', recipeId), input.title ?? null, input.text);
+      const id = Number(lastInsertRowid);
+      this.#place('steps', recipeId, id, input.position);
+      this.#touch(recipeId);
+      return id;
+    });
+  }
+
+  updateStep(recipeId, stepId, input) {
+    transaction(this.db, () => {
+      for (const key of ['title', 'text']) {
+        if (Object.hasOwn(input, key)) this.db.prepare(`UPDATE steps SET ${key} = ? WHERE id = ?`).run(input[key] ?? null, stepId);
+      }
+      if (input.position != null) this.#place('steps', recipeId, stepId, input.position);
+      this.#touch(recipeId);
+    });
+  }
+
+  deleteStep(recipeId, stepId) {
+    return this.#deleteChild('steps', recipeId, stepId);
+  }
+
+  // ---------- Waren ----------
+
+  listGoods({ q, limit = 100, offset = 0 } = {}) {
+    const where = q ? 'WHERE instr(fold(name), :q) > 0' : '';
+    const params = q ? { q: fold(q) } : {};
+    const total = this.db.prepare(`SELECT COUNT(*) AS n FROM goods ${where}`).get(params).n;
+    const items = this.db
+      .prepare(`SELECT * FROM goods ${where} ORDER BY sort_key(name), id LIMIT :limit OFFSET :offset`)
+      .all({ ...params, limit, offset })
+      .map(goodDto);
+    return { items, total, limit, offset };
+  }
+
+  getGood(id) {
+    const row = this.db.prepare('SELECT * FROM goods WHERE id = ?').get(id);
+    return row ? goodDto(row) : null;
+  }
+
+  createGood(input) {
+    return transaction(this.db, () => {
+      this.#assertGoodNameFree(input.name);
+      const { lastInsertRowid } = this.db
+        .prepare('INSERT INTO goods (name, description) VALUES (?, ?)')
+        .run(input.name, input.description ?? null);
+      return Number(lastInsertRowid);
+    });
+  }
+
+  updateGood(id, input) {
+    transaction(this.db, () => {
+      if (input.name !== undefined) {
+        this.#assertGoodNameFree(input.name, id);
+        this.db.prepare('UPDATE goods SET name = ? WHERE id = ?').run(input.name, id);
+      }
+      if (Object.hasOwn(input, 'description')) {
+        this.db.prepare('UPDATE goods SET description = ? WHERE id = ?').run(input.description ?? null, id);
+      }
+    });
+  }
+
+  /** Löscht eine Ware – nur, wenn keine Zutat darauf verweist. false = gibt es nicht. */
+  deleteGood(id) {
+    return transaction(this.db, () => {
+      if (!this.getGood(id)) return false;
+      const asGood = this.db.prepare('SELECT COUNT(*) AS n FROM ingredients WHERE ref_good = ?').get(id).n;
+      const asReplacement = this.db
+        .prepare(`SELECT COUNT(*) AS n FROM ingredients WHERE ${REPLACEMENT_COLS.map((c) => `${c} = :id`).join(' OR ')}`)
+        .get({ id }).n;
+      const details = [];
+      if (asGood) details.push({ field: 'ingredients', message: `${asGood} Zutaten verwenden die Ware` });
+      if (asReplacement) details.push({ field: 'commonReplacements', message: `${asReplacement} Zutaten nennen die Ware als Ersatz` });
+      if (details.length) throw conflict('Ware kann nicht gelöscht werden, solange Zutaten darauf verweisen', details);
+      this.db.prepare('DELETE FROM goods WHERE id = ?').run(id);
+      return true;
+    });
+  }
+
   // ---------- intern ----------
+
+  #ingredientDto(row) {
+    const ref = (id) => {
+      const g = this.db.prepare('SELECT id, name FROM goods WHERE id = ?').get(id);
+      return { id: g.id, name: g.name };
+    };
+    return {
+      id: row.id,
+      position: row.position,
+      good: ref(row.ref_good),
+      amount: row.amount,
+      unit: row.unit,
+      note: row.note,
+      commonReplacements: REPLACEMENT_COLS.map((c) => row[c]).filter((v) => v != null).map(ref),
+    };
+  }
+
+  /** Ersatz-IDs auf genau 4 Spaltenwerte bringen (Rest null) */
+  #replacementValues(ids) {
+    return REPLACEMENT_COLS.map((_, i) => ids[i] ?? null);
+  }
+
+  /** Prüft, dass Ware und Ersatz-Waren existieren und der Ersatz nicht die Ware selbst ist. */
+  #assertGoods(goodId, replacementIds) {
+    const errors = [];
+    const exists = this.db.prepare('SELECT 1 FROM goods WHERE id = ?');
+    if (!exists.get(goodId)) errors.push({ field: 'goodId', message: `Ware ${goodId} gibt es nicht` });
+    replacementIds.forEach((rid, i) => {
+      if (!exists.get(rid)) errors.push({ field: `commonReplacementIds[${i}]`, message: `Ware ${rid} gibt es nicht` });
+      else if (rid === goodId) errors.push({ field: `commonReplacementIds[${i}]`, message: 'darf nicht die Ware selbst sein' });
+    });
+    if (errors.length) throw badRequest('Ungültige Eingabe', errors);
+  }
+
+  #assertGoodNameFree(name, exceptId = null) {
+    const row = this.db.prepare('SELECT id FROM goods WHERE name = ? AND id IS NOT ?').get(name, exceptId);
+    if (row) throw conflict('Ware existiert bereits', [{ field: 'name', message: `„${name}“ gibt es schon (id ${row.id})` }]);
+  }
+
+  #deleteChild(table, recipeId, id) {
+    return transaction(this.db, () => {
+      const row = this.db.prepare(`SELECT 1 FROM ${table} WHERE id = ? AND recipe_id = ?`).get(id, recipeId);
+      if (!row) return false;
+      this.db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id);
+      this.#place(table, recipeId);
+      this.#touch(recipeId);
+      return true;
+    });
+  }
 
   #images(recipeId) {
     return this.db
@@ -235,6 +429,7 @@ export class RecipeRepository {
       title: row.title,
       subtitle: row.subtitle,
       description: row.description,
+      status: row.status,
       servings: row.servings,
       prepMinutes: row.prep_minutes,
       workingMinutes: row.working_minutes,
@@ -254,22 +449,11 @@ export class RecipeRepository {
     return { ...base, imageCount: images.length };
   }
 
-  #replaceChildren(id, input) {
-    if (input.tags) {
-      this.db.prepare('DELETE FROM tags WHERE recipe_id = ?').run(id);
-      const ins = this.db.prepare('INSERT INTO tags (recipe_id, name) VALUES (?, ?)');
-      for (const t of input.tags) ins.run(id, t);
-    }
-    if (input.ingredients) {
-      this.db.prepare('DELETE FROM ingredients WHERE recipe_id = ?').run(id);
-      const ins = this.db.prepare('INSERT INTO ingredients (recipe_id, position, name, amount, unit, note) VALUES (?, ?, ?, ?, ?, ?)');
-      input.ingredients.forEach((i, idx) => ins.run(id, idx + 1, i.name, i.amount, i.unit, i.note));
-    }
-    if (input.steps) {
-      this.db.prepare('DELETE FROM steps WHERE recipe_id = ?').run(id);
-      const ins = this.db.prepare('INSERT INTO steps (recipe_id, position, title, text) VALUES (?, ?, ?, ?)');
-      input.steps.forEach((s, idx) => ins.run(id, idx + 1, s.title, s.text));
-    }
+  #replaceTags(id, input) {
+    if (!input.tags) return;
+    this.db.prepare('DELETE FROM tags WHERE recipe_id = ?').run(id);
+    const ins = this.db.prepare('INSERT INTO tags (recipe_id, name) VALUES (?, ?)');
+    for (const t of input.tags) ins.run(id, t);
   }
 
   #assertImageOfRecipe(recipeId, imageId) {
@@ -278,13 +462,34 @@ export class RecipeRepository {
     }
   }
 
-  /** Setzt die Positionen auf 1..n in der Reihenfolge von ids. */
   #renumberImages(ids) {
+    this.#renumber('images', ids);
+  }
+
+  /** Setzt die Positionen in table auf 1..n in der Reihenfolge von ids. */
+  #renumber(table, ids) {
     // Positionen sind je Rezept eindeutig: erst aus dem Weg schieben, dann final setzen
-    const park = this.db.prepare('UPDATE images SET position = position + 1000000 WHERE id = ?');
-    const upd = this.db.prepare('UPDATE images SET position = ? WHERE id = ?');
-    for (const imgId of ids) park.run(imgId);
-    ids.forEach((imgId, idx) => upd.run(idx + 1, imgId));
+    const park = this.db.prepare(`UPDATE ${table} SET position = position + 1000000 WHERE id = ?`);
+    const upd = this.db.prepare(`UPDATE ${table} SET position = ? WHERE id = ?`);
+    for (const id of ids) park.run(id);
+    ids.forEach((id, idx) => upd.run(idx + 1, id));
+  }
+
+  /**
+   * Bringt einen Eintrag (Zutat/Schritt) an die gewünschte Stelle und nummeriert lückenlos neu.
+   * position = undefined lässt die Reihenfolge, wie sie ist (nur Lücken werden geschlossen).
+   */
+  #place(table, recipeId, id, position) {
+    const ids = this.db.prepare(`SELECT id FROM ${table} WHERE recipe_id = ? ORDER BY position`).all(recipeId).map((r) => r.id);
+    if (id != null && position != null) {
+      ids.splice(ids.indexOf(id), 1);
+      ids.splice(Math.min(position, ids.length + 1) - 1, 0, id);
+    }
+    this.#renumber(table, ids);
+  }
+
+  #nextPosition(table, recipeId) {
+    return this.db.prepare(`SELECT COALESCE(MAX(position), 0) + 1 AS next FROM ${table} WHERE recipe_id = ?`).get(recipeId).next;
   }
 
   #touch(recipeId) {

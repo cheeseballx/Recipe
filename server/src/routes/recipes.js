@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { notFound, badRequest } from '../errors.js';
-import { parseRecipeInput, parseId } from '../validation.js';
+import { parseRecipeInput, parseId, parsePaging } from '../validation.js';
 import { SORT_KEYS } from '../repository.js';
 
 /**
@@ -21,10 +21,7 @@ export function recipesRouter({ repo }) {
     const tag = typeof req.query.tag === 'string' ? req.query.tag.trim() : undefined;
     const sort = req.query.sort ?? 'newest';
     if (!SORT_KEYS.includes(sort)) throw badRequest(`sort muss einer von ${SORT_KEYS.join(', ')} sein`);
-    const limit = req.query.limit === undefined ? 50 : Number(req.query.limit);
-    const offset = req.query.offset === undefined ? 0 : Number(req.query.offset);
-    if (!Number.isInteger(limit) || limit < 1 || limit > 200) throw badRequest('limit muss zwischen 1 und 200 liegen');
-    if (!Number.isInteger(offset) || offset < 0) throw badRequest('offset muss >= 0 sein');
+    const { limit, offset } = parsePaging(req.query, { defaultLimit: 50, maxLimit: 200 });
 
     res.json(repo.list({ q: q || undefined, tag: tag || undefined, sort, limit, offset }));
   });

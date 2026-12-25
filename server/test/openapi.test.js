@@ -113,6 +113,18 @@ test('openapi.yaml: Beispiele passen zu den Request-Schemas', () => {
   assert.notEqual(assertRequestValid('/api/recipes', 'post', { servings: 2 }), null);
   assert.equal(assertRequestValid('/api/recipes/{id}', 'patch', { servings: 2 }), null);
   assert.notEqual(assertRequestValid('/api/recipes/{id}', 'patch', { unbekannt: 1 }), null);
+
+  // Beispiele der Einzel-Endpunkte (Zutaten, Schritte, Waren)
+  for (const [route, item] of Object.entries(spec.paths)) {
+    for (const method of ['post', 'patch']) {
+      const content = item[method]?.requestBody?.content?.['application/json'];
+      if (content?.example !== undefined) assert.equal(assertRequestValid(route, method, content.example), null, `${method} ${route}`);
+    }
+  }
+  assert.notEqual(assertRequestValid('/api/recipes/{id}/ingredients', 'post', { amount: 1 }), null, 'goodId Pflicht');
+  assert.notEqual(assertRequestValid('/api/recipes/{id}/ingredients', 'post', { goodId: 1, commonReplacementIds: [2, 3, 4, 5, 6] }), null);
+  assert.notEqual(assertRequestValid('/api/recipes/{id}/steps', 'post', { title: 'x' }), null, 'text Pflicht');
+  assert.notEqual(assertRequestValid('/api/goods', 'post', { description: 'x' }), null, 'name Pflicht');
 });
 
 test('Antworten der API entsprechen openapi.yaml', async () => {
@@ -131,10 +143,48 @@ test('Antworten der API entsprechen openapi.yaml', async () => {
   await call('get', `${R}/${id}`, RID);
   await call('get', `${R}/999`, RID);
   await call('get', `${R}/abc`, RID);
-  await call('patch', `${R}/${id}`, RID, { subtitle: null, steps: ['Eins', { title: 'Zwei', text: 'Zwei' }] });
-  // Gelesenes Rezept unverändert zurückschicken (Nur-Lese-Felder werden ignoriert)
-  await call('put', `${R}/${id}`, RID, created.body);
-  await call('put', `${R}/999`, RID, { title: 'x' });
+  await call('patch', `${R}/${id}`, RID, { subtitle: null, status: 'Noch nicht gemacht' });
+  await call('patch', `${R}/999`, RID, { title: 'x' });
+
+  // Waren
+  const G = '/api/goods';
+  const GID = '/api/goods/{goodId}';
+  const mehl = (await call('post', G, G, { name: 'Mehl', description: 'Type 405' })).body;
+  const griess = (await call('post', G, G, { name: 'Grieß' })).body;
+  assert.equal((await call('post', G, G, { name: 'Mehl' })).status, 409);
+  await call('post', G, G, {});
+  await call('get', `${G}?q=me&limit=10`, G);
+  await call('get', `${G}?offset=-1`, G);
+  await call('patch', `${G}/${griess.id}`, GID, { description: 'Hartweizen' });
+  assert.equal((await call('patch', `${G}/${griess.id}`, GID, { name: 'Mehl' })).status, 409);
+  await call('patch', `${G}/999`, GID, { name: 'x' });
+  await call('patch', `${G}/abc`, GID, { name: 'x' });
+
+  // Zutaten
+  const ING = '/api/recipes/{id}/ingredients';
+  const INGID = '/api/recipes/{id}/ingredients/{ingredientId}';
+  const ing = (await call('post', `${R}/${id}/ingredients`, ING, { goodId: mehl.id, amount: 200, unit: 'g', commonReplacementIds: [griess.id] })).body;
+  await call('post', `${R}/${id}/ingredients`, ING, { goodId: griess.id, position: 1 });
+  await call('post', `${R}/${id}/ingredients`, ING, { goodId: 999 });
+  await call('post', `${R}/999/ingredients`, ING, { goodId: mehl.id });
+  await call('patch', `${R}/${id}/ingredients/${ing.id}`, INGID, { note: 'gesiebt', position: 1 });
+  await call('patch', `${R}/${id}/ingredients/${ing.id}`, INGID, { commonReplacementIds: [mehl.id] });
+  await call('patch', `${R}/${id}/ingredients/999`, INGID, { note: 'x' });
+  assert.equal((await call('delete', `${G}/${griess.id}`, GID)).status, 409);
+
+  // Schritte
+  const ST = '/api/recipes/{id}/steps';
+  const STID = '/api/recipes/{id}/steps/{stepId}';
+  const step = (await call('post', `${R}/${id}/steps`, ST, { title: 'Teig', text: 'Rühren.' })).body;
+  await call('post', `${R}/${id}/steps`, ST, { text: 'Vorher: Ofen an.', position: 1 });
+  await call('post', `${R}/${id}/steps`, ST, {});
+  await call('patch', `${R}/${id}/steps/${step.id}`, STID, { title: null, position: 1 });
+  await call('patch', `${R}/${id}/steps/999`, STID, { text: 'x' });
+
+  // Rezept mit Zutaten und Schritten lesen; gelesenes Rezept per PATCH zurückschicken (Nur-Lese-Felder werden ignoriert)
+  const full = await call('get', `${R}/${id}`, RID);
+  assert.equal(full.body.ingredients.length, 2);
+  await call('patch', `${R}/${id}`, RID, full.body);
 
   const form = new FormData();
   form.append('image', new Blob([PNG]), 'a.png');
@@ -154,7 +204,6 @@ test('Antworten der API entsprechen openapi.yaml', async () => {
   assert.equal((await call('post', `${R}/${id}/images`, IMG, new FormData())).status, 400);
 
   await call('get', `${R}/${id}/images`, IMG);
-  await call('get', `${R}/${id}/images/${one.body.id}`, IMGID);
   await call('patch', `${R}/${id}/images/${two.body[1].id}`, IMGID, { position: 1, caption: null });
   await call('patch', `${R}/${id}/images/${one.body.id}`, IMGID, { position: 0 });
   await call('patch', `${R}/${id}`, RID, { coverImageId: two.body[0].id });
@@ -170,7 +219,12 @@ test('Antworten der API entsprechen openapi.yaml', async () => {
 
   // Rezept mit Verweisen lässt sich nicht löschen
   assert.equal((await call('delete', `${R}/${id}`, RID)).status, 409);
-  await call('patch', `${R}/${id}`, RID, { coverImageId: null, tags: [], ingredients: [], steps: [] });
+  await call('patch', `${R}/${id}`, RID, { coverImageId: null, tags: [] });
+  for (const i of (await call('get', `${R}/${id}`, RID)).body.ingredients) await call('delete', `${R}/${id}/ingredients/${i.id}`, INGID);
+  for (const st of (await call('get', `${R}/${id}`, RID)).body.steps) await call('delete', `${R}/${id}/steps/${st.id}`, STID);
+  await call('delete', `${R}/${id}/steps/${step.id}`, STID);
+  assert.equal((await call('delete', `${G}/${griess.id}`, GID)).status, 204);
+  await call('delete', `${G}/${griess.id}`, GID);
   for (const img of (await call('get', `${R}/${id}/images`, IMG)).body) await call('delete', `${R}/${id}/images/${img.id}`, IMGID);
   assert.equal((await call('delete', `${R}/${id}`, RID)).status, 204);
   assert.equal((await call('delete', `${R}/${id}`, RID)).status, 404);

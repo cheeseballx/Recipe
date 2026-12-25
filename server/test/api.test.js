@@ -54,32 +54,42 @@ const pizza = {
   prepMinutes: 10,
   workingMinutes: 20,
   waitMinutes: 120,
+  status: 'Oft gekocht',
   tags: ['Italienisch', 'Teig', 'italienisch'],
-  ingredients: [{ name: 'Mehl', amount: 500, unit: 'g', note: 'Type 00' }, 'Salz'],
-  steps: [{ title: 'Kneten', text: 'Alles verkneten.' }, 'Gehen lassen.'],
+};
+
+/** Ware anlegen (oder vorhandene mit dem Namen holen) und ID zurückgeben */
+const good = async (name) => {
+  const r = await api('POST', '/api/goods', { name });
+  if (r.status === 201) return r.body.id;
+  return (await api('GET', `/api/goods?q=${encodeURIComponent(name)}`)).body.items.find((g) => g.name === name).id;
 };
 
 test('Rezept anlegen, lesen, auflisten', async () => {
-  const created = await api('POST', '/api/recipes', pizza);
+  const created = await api('POST', '/api/recipes', { ...pizza, ingredients: ['wird ignoriert'] });
   assert.equal(created.status, 201);
   assert.equal(created.headers.get('location'), `/api/recipes/${created.body.id}`);
   assert.equal(created.body.totalMinutes, 150);
   assert.equal(created.body.workingMinutes, 20);
+  assert.equal(created.body.status, 'Oft gekocht');
   assert.deepEqual(created.body.tags, ['Italienisch', 'Teig']);
-  assert.deepEqual(created.body.ingredients[1], { name: 'Salz', amount: null, unit: null, note: null });
-  assert.deepEqual(created.body.steps[1], { number: 2, title: null, text: 'Gehen lassen.' });
+  assert.deepEqual(created.body.ingredients, []);
+  assert.deepEqual(created.body.steps, []);
   assert.equal(created.body.coverImage, null);
+  await api('POST', `/api/recipes/${created.body.id}/ingredients`, { goodId: await good('Mehl'), amount: 500, unit: 'g' });
 
   const got = await api('GET', `/api/recipes/${created.body.id}`);
-  assert.deepEqual(got.body, created.body);
+  assert.equal(got.body.ingredients[0].good.name, 'Mehl');
 
-  await api('POST', '/api/recipes', { title: 'Apfelkuchen', tags: ['Kuchen'], ingredients: ['Äpfel'] });
+  const apfel = (await api('POST', '/api/recipes', { title: 'Apfelkuchen', tags: ['Kuchen'] })).body;
+  await api('POST', `/api/recipes/${apfel.id}/ingredients`, { goodId: await good('Äpfel') });
   const list = await api('GET', '/api/recipes?sort=title');
   assert.equal(list.body.total, 2);
   assert.deepEqual(list.body.items.map((r) => r.title), ['Apfelkuchen', 'Pizzateig']);
   assert.equal(list.body.items[0].ingredients, undefined, 'Liste enthält nur Zusammenfassungen');
+  assert.equal(list.body.items[1].status, 'Oft gekocht');
 
-  assert.equal((await api('GET', '/api/recipes?q=mehl')).body.total, 1);
+  assert.equal((await api('GET', '/api/recipes?q=mehl')).body.total, 1, 'Suche findet Waren-Namen');
   assert.equal((await api('GET', '/api/recipes?q=äpfel')).body.items[0].title, 'Apfelkuchen');
   assert.equal((await api('GET', '/api/recipes?q=%25')).body.total, 0, '% wird escaped');
   assert.equal((await api('GET', '/api/recipes?tag=kuchen')).body.total, 1);
@@ -99,11 +109,11 @@ test('Rezept anlegen, lesen, auflisten', async () => {
 });
 
 test('Validierung', async () => {
-  const r = await api('POST', '/api/recipes', { title: '  ', servings: 0, steps: [{}], foo: 1 });
+  const r = await api('POST', '/api/recipes', { title: '  ', servings: 0, status: 5, foo: 1 });
   assert.equal(r.status, 400);
   assert.equal(r.body.error.code, 'validation_error');
   const fields = r.body.error.details.map((d) => d.field).sort();
-  assert.deepEqual(fields, ['foo', 'servings', 'steps[0].text', 'title']);
+  assert.deepEqual(fields, ['foo', 'servings', 'status', 'title']);
 
   assert.equal((await api('POST', '/api/recipes', '{kaputt')).body.error.code, 'invalid_json');
   assert.equal((await api('GET', '/api/recipes/abc')).status, 400);
@@ -112,22 +122,138 @@ test('Validierung', async () => {
   assert.equal((await api('GET', '/api/gibtsnicht')).status, 404);
 });
 
-test('PATCH ändert nur übergebene Felder, PUT ersetzt alles', async () => {
+test('PATCH ändert nur übergebene Felder', async () => {
   const { body: r } = await api('POST', '/api/recipes', pizza);
-  const patched = await api('PATCH', `/api/recipes/${r.id}`, { title: 'Pizza', steps: ['Nur ein Schritt'] });
+  const patched = await api('PATCH', `/api/recipes/${r.id}`, { title: 'Pizza', status: null });
   assert.equal(patched.status, 200);
   assert.equal(patched.body.title, 'Pizza');
+  assert.equal(patched.body.status, null);
   assert.equal(patched.body.description, pizza.description);
-  assert.equal(patched.body.ingredients.length, 2);
-  assert.equal(patched.body.steps.length, 1);
+  assert.deepEqual(patched.body.tags, ['Italienisch', 'Teig']);
 
-  const put = await api('PUT', `/api/recipes/${r.id}`, { title: 'Nur Titel' });
-  assert.equal(put.body.description, null);
-  assert.deepEqual(put.body.ingredients, []);
-  assert.deepEqual(put.body.tags, []);
-
-  assert.equal((await api('PUT', `/api/recipes/${r.id}`, { description: 'ohne Titel' })).status, 400);
+  // Gelesenes Rezept kann unverändert zurückgeschickt werden
+  assert.equal((await api('PATCH', `/api/recipes/${r.id}`, patched.body)).status, 200);
+  assert.equal((await api('PATCH', `/api/recipes/${r.id}`, { title: null })).status, 400);
   assert.equal((await api('PATCH', '/api/recipes/99999', { title: 'x' })).status, 404);
+  assert.equal((await api('PUT', `/api/recipes/${r.id}`, { title: 'x' })).status, 404, 'PUT gibt es nicht mehr');
+});
+
+test('Zutaten: anlegen, einfügen, ändern, löschen', async () => {
+  const { body: r } = await api('POST', '/api/recipes', { title: 'Pfannkuchen' });
+  const [mehl, milch, sahne, wasser, ei, salz] = await Promise.all(['Mehl', 'Milch', 'Sahne', 'Wasser', 'Ei', 'Salz'].map(good));
+  const url = `/api/recipes/${r.id}/ingredients`;
+
+  const a = await api('POST', url, { goodId: mehl, amount: '200,5', unit: 'g', note: 'Type 405' });
+  assert.equal(a.status, 201);
+  assert.equal(a.headers.get('location'), `${url}/${a.body.id}`);
+  assert.deepEqual(a.body, { id: a.body.id, position: 1, good: { id: mehl, name: 'Mehl' }, amount: 200.5, unit: 'g', note: 'Type 405', commonReplacements: [] });
+
+  const b = (await api('POST', url, { goodId: milch, amount: 300, unit: 'ml', commonReplacementIds: [sahne, wasser] })).body;
+  assert.deepEqual(b.commonReplacements.map((g) => g.name), ['Sahne', 'Wasser']);
+  // An Stelle 1 einfügen: die anderen rutschen nach hinten
+  const c = (await api('POST', url, { goodId: ei, position: 1 })).body;
+  assert.equal(c.position, 1);
+  let recipe = (await api('GET', `/api/recipes/${r.id}`)).body;
+  assert.deepEqual(recipe.ingredients.map((i) => [i.good.name, i.position]), [['Ei', 1], ['Mehl', 2], ['Milch', 3]]);
+
+  // Ändern: Ersatz-Liste wird ganz ersetzt, Position verschoben, null leert
+  const p = await api('PATCH', `${url}/${b.id}`, { commonReplacementIds: [wasser], note: 'kalt', position: 1 });
+  assert.equal(p.status, 200);
+  assert.deepEqual(p.body.commonReplacements, [{ id: wasser, name: 'Wasser' }]);
+  assert.equal(p.body.position, 1);
+  assert.equal(p.body.amount, 300, 'nicht übergebene Felder bleiben');
+  assert.equal((await api('PATCH', `${url}/${a.body.id}`, { note: null })).body.note, null);
+  recipe = (await api('GET', `/api/recipes/${r.id}`)).body;
+  assert.deepEqual(recipe.ingredients.map((i) => i.good.name), ['Milch', 'Ei', 'Mehl']);
+
+  // Fehler
+  const bad = async (body, field, id) => {
+    const res = id ? await api('PATCH', `${url}/${id}`, body) : await api('POST', url, body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.ok(res.body.error.details.some((d) => d.field === field), `${field} in ${JSON.stringify(res.body.error.details)}`);
+  };
+  await bad({}, 'goodId');
+  await bad({ goodId: 99999 }, 'goodId');
+  await bad({ goodId: mehl, commonReplacementIds: [mehl] }, 'commonReplacementIds[0]');
+  await bad({ goodId: mehl, commonReplacementIds: [milch, milch] }, 'commonReplacementIds[1]');
+  await bad({ goodId: mehl, commonReplacementIds: [milch, sahne, wasser, ei, salz] }, 'commonReplacementIds');
+  await bad({ goodId: mehl, commonReplacementIds: [99999] }, 'commonReplacementIds[0]');
+  await bad({ goodId: mehl, name: 'Mehl' }, 'name');
+  await bad({ goodId: wasser }, 'commonReplacementIds[0]', b.id); // neue Ware = vorhandener Ersatz
+  await bad({ goodId: null }, 'goodId', b.id);
+  assert.equal((await api('PATCH', `${url}/99999`, { note: 'x' })).status, 404);
+  const other = (await api('POST', '/api/recipes', { title: 'Anderes' })).body;
+  assert.equal((await api('PATCH', `/api/recipes/${other.id}/ingredients/${b.id}`, { note: 'x' })).status, 404, 'fremde Zutat');
+  assert.equal((await api('POST', '/api/recipes/99999/ingredients', { goodId: mehl })).status, 404);
+
+  // Löschen: Rest wird neu nummeriert, Waren bleiben
+  assert.equal((await api('DELETE', `${url}/${b.id}`)).status, 204);
+  assert.equal((await api('DELETE', `${url}/${b.id}`)).status, 404);
+  recipe = (await api('GET', `/api/recipes/${r.id}`)).body;
+  assert.deepEqual(recipe.ingredients.map((i) => [i.good.name, i.position]), [['Ei', 1], ['Mehl', 2]]);
+  assert.equal((await api('GET', '/api/goods?q=milch')).body.total, 1);
+});
+
+test('Schritte: anlegen, einfügen, ändern, löschen', async () => {
+  const { body: r } = await api('POST', '/api/recipes', { title: 'Brot' });
+  const url = `/api/recipes/${r.id}/steps`;
+  const s1 = await api('POST', url, { title: 'Teig', text: 'Kneten.' });
+  assert.equal(s1.status, 201);
+  assert.deepEqual(s1.body, { id: s1.body.id, position: 1, title: 'Teig', text: 'Kneten.' });
+  const s2 = (await api('POST', url, { text: 'Backen.' })).body;
+  const s0 = (await api('POST', url, { text: 'Ofen vorheizen.', position: 1 })).body;
+  assert.deepEqual((await api('GET', `/api/recipes/${r.id}`)).body.steps.map((s) => s.text), ['Ofen vorheizen.', 'Kneten.', 'Backen.']);
+
+  const p = await api('PATCH', `${url}/${s2.id}`, { text: 'Bei 220 °C backen.', position: 2 });
+  assert.equal(p.body.position, 2);
+  assert.equal((await api('PATCH', `${url}/${s1.body.id}`, { title: null })).body.title, null);
+  assert.equal((await api('PATCH', `${url}/${s1.body.id}`, { text: ' ' })).status, 400);
+  assert.equal((await api('POST', url, { title: 'ohne Text' })).status, 400);
+  assert.equal((await api('PATCH', `${url}/99999`, { text: 'x' })).status, 404);
+
+  assert.equal((await api('DELETE', `${url}/${s0.id}`)).status, 204);
+  assert.deepEqual((await api('GET', `/api/recipes/${r.id}`)).body.steps.map((s) => [s.text, s.position]),
+    [['Bei 220 °C backen.', 1], ['Kneten.', 2]]);
+});
+
+test('Waren: anlegen, suchen, ändern, löschen nur ohne Verweise', async () => {
+  const created = await api('POST', '/api/goods', { name: ' Crème fraîche ', description: 'Mind. 30 % Fett' });
+  assert.equal(created.status, 201);
+  assert.deepEqual(created.body, { id: created.body.id, name: 'Crème fraîche', description: 'Mind. 30 % Fett' });
+  const dup = await api('POST', '/api/goods', { name: 'Crème fraîche' });
+  assert.equal(dup.status, 409);
+  assert.equal(dup.body.error.details[0].field, 'name');
+  assert.equal((await api('POST', '/api/goods', { description: 'ohne Namen' })).status, 400);
+
+  const joghurt = await good('Joghurt');
+  const list = await api('GET', '/api/goods?q=CRÈME');
+  assert.deepEqual(list.body.items.map((g) => g.name), ['Crème fraîche']);
+  assert.equal((await api('GET', '/api/goods?limit=0')).status, 400);
+  const all = (await api('GET', '/api/goods?limit=500')).body;
+  const names = all.items.map((g) => g.name);
+  assert.deepEqual(names, [...names].sort((x, y) => x.localeCompare(y, 'de', { sensitivity: 'base' })), 'alphabetisch');
+
+  const patched = await api('PATCH', `/api/goods/${created.body.id}`, { description: null });
+  assert.equal(patched.body.description, null);
+  assert.equal((await api('PATCH', `/api/goods/${created.body.id}`, { name: 'Joghurt' })).status, 409);
+  assert.equal((await api('PATCH', `/api/goods/${created.body.id}`, { name: 'Crème fraîche' })).status, 200, 'eigener Name ist ok');
+  assert.equal((await api('PATCH', '/api/goods/99999', { name: 'x' })).status, 404);
+
+  // In Gebrauch: als Ware und als Ersatz
+  const { body: r } = await api('POST', '/api/recipes', { title: 'Dip' });
+  const ing = (await api('POST', `/api/recipes/${r.id}/ingredients`, { goodId: joghurt, commonReplacementIds: [created.body.id] })).body;
+  const blocked = await api('DELETE', `/api/goods/${created.body.id}`);
+  assert.equal(blocked.status, 409);
+  assert.deepEqual(blocked.body.error.details.map((d) => d.field), ['commonReplacements']);
+  assert.deepEqual((await api('DELETE', `/api/goods/${joghurt}`)).body.error.details.map((d) => d.field), ['ingredients']);
+
+  // Umbenennen wirkt in der Zutat
+  await api('PATCH', `/api/goods/${created.body.id}`, { name: 'Schmand' });
+  assert.equal((await api('GET', `/api/recipes/${r.id}`)).body.ingredients[0].commonReplacements[0].name, 'Schmand');
+
+  await api('PATCH', `/api/recipes/${r.id}/ingredients/${ing.id}`, { commonReplacementIds: [] });
+  assert.equal((await api('DELETE', `/api/goods/${created.body.id}`)).status, 204);
+  assert.equal((await api('DELETE', `/api/goods/${created.body.id}`)).status, 404);
 });
 
 test('Bilder hochladen, ändern, sortieren, löschen', async () => {
@@ -159,7 +285,7 @@ test('Bilder hochladen, ändern, sortieren, löschen', async () => {
   // Fremdes Bild als Cover ablehnen
   const { body: other } = await api('POST', '/api/recipes', { title: 'Anderes' });
   assert.equal((await api('PATCH', `/api/recipes/${other.id}`, { coverImageId: one.body.id })).status, 400);
-  assert.equal((await api('GET', `/api/recipes/${other.id}/images/${one.body.id}`)).status, 404);
+  assert.equal((await api('PATCH', `/api/recipes/${other.id}/images/${one.body.id}`, { caption: 'x' })).status, 404);
 
   // Reihenfolge + Caption
   const moved = await api('PATCH', `/api/recipes/${r.id}/images/${many.body[1].id}`, { position: 1, caption: 'Nahaufnahme' });
@@ -196,7 +322,9 @@ test('Bild-Upload: ungültige Dateien', async () => {
 });
 
 test('Rezept löschen nur ohne Verweise (kein automatisches Mitlöschen)', async () => {
-  const { body: r } = await api('POST', '/api/recipes', { title: 'Weg damit', tags: ['x'], ingredients: ['Mehl'], steps: ['Rühren'] });
+  const { body: r } = await api('POST', '/api/recipes', { title: 'Weg damit', tags: ['x'] });
+  const ing = (await api('POST', `/api/recipes/${r.id}/ingredients`, { goodId: await good('Mehl') })).body;
+  const step = (await api('POST', `/api/recipes/${r.id}/steps`, { text: 'Rühren' })).body;
   const img = (await upload(r.id, [PNG])).body;
 
   const blocked = await api('DELETE', `/api/recipes/${r.id}`);
@@ -207,10 +335,11 @@ test('Rezept löschen nur ohne Verweise (kein automatisches Mitlöschen)', async
   assert.equal((await fetch(base + img.url)).status, 200, 'Bild ist unverändert da');
 
   // Verweise einzeln entfernen
-  await api('PATCH', `/api/recipes/${r.id}`, { tags: [], ingredients: [] });
+  await api('PATCH', `/api/recipes/${r.id}`, { tags: [] });
+  await api('DELETE', `/api/recipes/${r.id}/ingredients/${ing.id}`);
   const still = await api('DELETE', `/api/recipes/${r.id}`);
   assert.deepEqual(still.body.error.details.map((d) => d.field), ['steps', 'images']);
-  await api('PATCH', `/api/recipes/${r.id}`, { steps: [] });
+  await api('DELETE', `/api/recipes/${r.id}/steps/${step.id}`);
   assert.equal((await api('DELETE', `/api/recipes/${r.id}/images/${img.id}`)).status, 204);
 
   assert.equal((await api('DELETE', `/api/recipes/${r.id}`)).status, 204);

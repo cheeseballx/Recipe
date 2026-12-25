@@ -110,10 +110,15 @@ CREATE TABLE images (
 /** Groß-/Kleinschreibung für die Suche angleichen (auch Umlaute). */
 export const fold = (value) => (value == null ? null : String(value).toLocaleLowerCase('de'));
 
+/** Sortierschlüssel nach deutscher Art: „Äpfel“ vor „Birne“, Groß-/Kleinschreibung egal. */
+export const sortKey = (value) =>
+  value == null ? null : fold(value).replaceAll('ß', 'ss').normalize('NFD').replace(/\p{M}/gu, '');
+
 export function openDatabase(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.function('fold', { deterministic: true }, fold);
+  db.function('sort_key', { deterministic: true }, sortKey);
   if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   migrate(db);
   db.exec('PRAGMA foreign_keys = ON;');

@@ -77,6 +77,16 @@ mitgeändert werden, sonst schlagen die Tests fehl.
 | `GET` | `/api/recipes/:id` | Rezept mit Zutaten, Schritten, Bildern |
 | `PATCH` | `/api/recipes/:id` | Nur übergebene Felder ändern |
 | `DELETE` | `/api/recipes/:id` | Rezept löschen – nur wenn nichts mehr daran hängt (sonst `409`) |
+| `POST` | `/api/recipes/:id/ingredients` | Zutat hinzufügen (`goodId` Pflicht, optional `position`) |
+| `PATCH` | `/api/recipes/:id/ingredients/:ingredientId` | Zutat ändern oder verschieben |
+| `DELETE` | `/api/recipes/:id/ingredients/:ingredientId` | Zutat löschen |
+| `POST` | `/api/recipes/:id/steps` | Schritt hinzufügen (`text` Pflicht, optional `position`) |
+| `PATCH` | `/api/recipes/:id/steps/:stepId` | Schritt ändern oder verschieben |
+| `DELETE` | `/api/recipes/:id/steps/:stepId` | Schritt löschen |
+| `GET` | `/api/goods` | Waren alphabetisch. Query: `q` (Teil des Namens), `limit`, `offset` |
+| `POST` | `/api/goods` | Ware anlegen (`name` eindeutig, sonst `409`) |
+| `PATCH` | `/api/goods/:goodId` | Ware ändern |
+| `DELETE` | `/api/goods/:goodId` | Ware löschen – nur wenn keine Zutat sie nutzt (sonst `409`) |
 | `GET` | `/api/recipes/:id/images` | Bilder eines Rezepts |
 | `POST` | `/api/recipes/:id/images` | Bild(er) hochladen (multipart, Feld `image`, optional `caption`) |
 | `PATCH` | `/api/recipes/:id/images/:imageId` | `caption` / `position` (Reihenfolge) ändern |
@@ -93,30 +103,52 @@ mitgeändert werden, sonst schlagen die Tests fehl.
   "title": "Pfannkuchen",
   "subtitle": "Wie bei Oma",
   "description": "Dünn und goldbraun.",
+  "status": "Oft gekocht",
   "servings": 2,
   "prepMinutes": 5,
   "workingMinutes": 15,
   "waitMinutes": 10,
   "tags": ["Frühstück", "Süß"],
-  "ingredients": [
-    { "name": "Mehl", "amount": 200, "unit": "g" },
-    { "name": "Milch", "amount": 300, "unit": "ml", "note": "zimmerwarm" },
-    "Prise Salz"
-  ],
-  "steps": [
-    { "title": "Teig", "text": "Alles glatt verrühren und 10 Minuten quellen lassen." },
-    "In der Pfanne von beiden Seiten ausbacken."
-  ],
   "coverImageId": null
 }
 ```
 
-- Nur `title` ist Pflicht. Zutaten und Schritte dürfen als einfacher Text angegeben werden.
-- `tags`, `ingredients` und `steps` werden bei `PATCH` immer als ganze Liste ersetzt.
-- Antworten enthalten zusätzlich `id`, `totalMinutes`, `images`, `coverImage`, `createdAt`, `updatedAt`.
+- Nur `title` ist Pflicht. `status` ist ein freier Text.
+- `tags` wird bei `PATCH` immer als ganze Liste ersetzt.
+- Antworten enthalten zusätzlich `id`, `ingredients`, `steps`, `images`, `totalMinutes`,
+  `coverImage`, `createdAt`, `updatedAt`. Diese Felder dürfen mitgeschickt werden und werden
+  ignoriert – ein gelesenes Rezept kann also direkt per `PATCH` zurückgeschickt werden.
 - `coverImage` ist das Bild aus `coverImageId` oder sonst das erste Bild.
 - Zeiten in Minuten: `prepMinutes` = Vorbereitung, `workingMinutes` = eigentliche Arbeitszeit,
   `waitMinutes` = Warte-, Ruhe- oder Backzeit. `totalMinutes` ist die Summe.
+
+### Waren, Zutaten und Schritte
+
+Eine Zutat verweist auf eine **Ware** (`goods`) und auf bis zu vier Ersatz-Waren, die man eher
+im Haus hat (die erste ist die beste Wahl). Zutaten und Schritte haben eigene Endpunkte:
+
+```bash
+# Ware suchen oder anlegen
+curl 'localhost:3002/api/goods?q=sahne'
+curl -X POST localhost:3002/api/goods -H 'content-type: application/json' -d '{"name":"Schmand"}'
+
+# Zutat: 200 g Sahne, ersatzweise Schmand (id 5) oder Milch (id 3)
+curl -X POST localhost:3002/api/recipes/1/ingredients -H 'content-type: application/json' \
+  -d '{"goodId":4,"amount":200,"unit":"g","commonReplacementIds":[5,3]}'
+
+# Schritt an Stelle 1 einfügen – die anderen rutschen nach hinten
+curl -X POST localhost:3002/api/recipes/1/steps -H 'content-type: application/json' \
+  -d '{"text":"Ofen auf 200 °C vorheizen.","position":1}'
+```
+
+Im Rezept kommen Zutaten so zurück:
+
+```json
+{ "id": 7, "position": 1, "good": { "id": 4, "name": "Sahne" }, "amount": 200, "unit": "g",
+  "note": null, "commonReplacements": [{ "id": 5, "name": "Schmand" }, { "id": 3, "name": "Milch" }] }
+```
+
+Nach dem Löschen einer Zutat oder eines Schritts werden die übrigen lückenlos neu nummeriert.
 
 ### Löschen
 
@@ -125,21 +157,28 @@ Zutaten, Schritte, Tags und Bilder mehr daran hängen. Sonst antwortet die API m
 nennt in `details`, was noch da ist:
 
 ```bash
+curl -X DELETE localhost:3002/api/recipes/1/ingredients/7   # jede Zutat einzeln
+curl -X DELETE localhost:3002/api/recipes/1/steps/3         # jeden Schritt einzeln
 curl -X PATCH localhost:3002/api/recipes/1 -H 'content-type: application/json' \
-  -d '{"ingredients":[],"steps":[],"tags":[],"coverImageId":null}'
-curl -X DELETE localhost:3002/api/recipes/1/images/2     # jedes Bild einzeln
-curl -X DELETE localhost:3002/api/recipes/1              # jetzt 204
+  -d '{"tags":[],"coverImageId":null}'
+curl -X DELETE localhost:3002/api/recipes/1/images/2        # jedes Bild einzeln
+curl -X DELETE localhost:3002/api/recipes/1                 # jetzt 204
 ```
 
 Ein Bild, das als Titelbild gesetzt ist, lässt sich ebenfalls erst löschen, wenn `coverImageId`
-geändert oder auf `null` gesetzt wurde. Die Datenbank erzwingt diese Regeln selbst
+geändert oder auf `null` gesetzt wurde. Eine Ware lässt sich nur löschen, wenn keine Zutat sie
+als Ware oder als Ersatz nutzt. Die Datenbank erzwingt diese Regeln selbst
 (Fremdschlüssel mit `ON DELETE RESTRICT`), nicht nur die API.
 
 ### Datenbank-Updates
 
-Das Schema hat eine Versionsnummer (`PRAGMA user_version`, aktuell 2). Beim Start bringt die API
-eine ältere Datenbank automatisch auf den neuen Stand. Von Version 1 auf 2 wandert dabei das alte
-`prepMinutes` (war als Arbeitszeit gedacht) nach `workingMinutes`. Vor einem Update ein Backup
+Das Schema hat eine Versionsnummer (`PRAGMA user_version`, aktuell 4). Beim Start bringt die API
+eine ältere Datenbank automatisch auf den neuen Stand:
+
+- Aus Version 1 wandert das alte `prepMinutes` (war als Arbeitszeit gedacht) nach `workingMinutes`.
+- Ab Version 4 wird jeder bisherige Zutaten-Name (und jeder Ersatz-Text) zu einer Ware;
+  gleiche Namen werden zu einer Ware zusammengefasst.
+ Vor einem Update ein Backup
 machen: `docker compose cp recipe-api:/app/data ./backup`.
 
 ### Beispiele
@@ -147,7 +186,7 @@ machen: `docker compose cp recipe-api:/app/data ./backup`.
 ```bash
 # Anlegen
 curl -X POST localhost:3002/api/recipes -H 'content-type: application/json' \
-  -d '{"title":"Pfannkuchen","ingredients":["200 g Mehl"],"steps":["Verrühren","Ausbacken"]}'
+  -d '{"title":"Pfannkuchen","status":"Noch nicht gemacht","tags":["Frühstück"]}'
 
 # Bilder hochladen (auch mehrere auf einmal)
 curl -F image=@foto1.jpg -F image=@foto2.jpg -F caption="Fertig" localhost:3002/api/recipes/1/images
@@ -185,14 +224,14 @@ server/
     app.js          Express-App, CORS, Fehlerbehandlung
     config.js       Umgebungsvariablen
     db.js           SQLite-Schema und Migrationen
-    repository.js   Datenzugriff (Rezepte, Zutaten, Schritte, Tags, Bilder)
+    repository.js   Datenzugriff (Rezepte, Zutaten, Schritte, Waren, Tags, Bilder)
     validation.js   Eingabeprüfung
     images.js       Speichern/Prüfen der Bilddateien
     openapi.js      Lädt openapi.yaml
-    routes/         recipes.js, images.js
+    routes/         recipes.js, ingredients.js, steps.js, goods.js, images.js
   test/
     api.test.js       Verhalten der API
     openapi.test.js   API-Antworten gegen openapi.yaml prüfen
-    db.test.js        Regeln der Datenbank und Migration v1 → v2
+    db.test.js        Regeln der Datenbank und Migrationen (v1, v3 → v4)
   openapi.yaml      API-Beschreibung (OpenAPI 3.1)
 ```

@@ -254,7 +254,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/StepCreate' }
-            example: { title: Teig, text: Mehl, Milch und Eier glatt rühren. }
+            example: { title: Teig, text: 'Mehl, Milch und Eier glatt rühren.' }
       responses:
         '201':
           description: Der angelegte Schritt
@@ -304,7 +304,7 @@ paths:
       tags: [Waren]
       operationId: listGoods
       summary: Waren auflisten
-      description: Alphabetisch sortiert. Mit `q` z. B. für eine Auswahl beim Anlegen einer Zutat.
+      description: Alphabetisch sortiert (Umlaute wie Grundbuchstaben, also „Äpfel“ bei A). Mit `q` z. B. für eine Auswahl beim Anlegen einer Zutat.
       parameters:
         - name: q
           in: query
@@ -326,7 +326,7 @@ paths:
               example:
                 items:
                   - { id: 1, name: Mehl, description: null }
-                  - { id: 7, name: Vollkornmehl, description: Weizen, Type 1600 }
+                  - { id: 7, name: Vollkornmehl, description: 'Weizen, Type 1600' }
                 total: 2
                 limit: 100
                 offset: 0
@@ -375,7 +375,7 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/GoodPatch' }
-            example: { description: Saure Sahne, 30–40 % Fett }
+            example: { description: 'Saure Sahne, 30–40 % Fett' }
       responses:
         '200':
           description: Die geänderte Ware

@@ -3,6 +3,9 @@ import { ApiError } from './errors.js';
 import { RecipeRepository } from './repository.js';
 import { recipesRouter } from './routes/recipes.js';
 import { imagesRouter } from './routes/images.js';
+import { ingredientsRouter } from './routes/ingredients.js';
+import { stepsRouter } from './routes/steps.js';
+import { goodsRouter } from './routes/goods.js';
 import { loadOpenApi } from './openapi.js';
 
 /**
@@ -24,7 +27,7 @@ export function createApp({ db, images, maxImageBytes = 10 * 1024 * 1024, corsOr
     if (origin && (corsOrigins.includes('*') || corsOrigins.includes(origin))) {
       res.set('Access-Control-Allow-Origin', corsOrigins.includes('*') ? '*' : origin);
       res.set('Vary', 'Origin');
-      res.set('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.set('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
       res.set('Access-Control-Allow-Headers', 'Content-Type');
       res.set('Access-Control-Expose-Headers', 'Location');
       if (req.method === 'OPTIONS') return res.status(204).end();
@@ -39,6 +42,9 @@ export function createApp({ db, images, maxImageBytes = 10 * 1024 * 1024, corsOr
   app.get('/api/openapi.json', (req, res) => res.json(openapi.json));
   app.get('/api/tags', (req, res) => res.json(repo.tags()));
   app.use('/api/recipes/:id/images', imagesRouter({ repo, images, maxImageBytes }));
+  app.use('/api/recipes/:id/ingredients', ingredientsRouter({ repo }));
+  app.use('/api/recipes/:id/steps', stepsRouter({ repo }));
+  app.use('/api/goods', goodsRouter({ repo }));
   app.use('/api/recipes', recipesRouter({ repo }));
 
   // Hochgeladene Bilder ausliefern
